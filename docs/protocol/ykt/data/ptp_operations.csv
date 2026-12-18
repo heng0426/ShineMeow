@@ -1,0 +1,48 @@
+﻿opcode_hex,opcode_dec,name,kind,evidence,notes
+0x1001,4097,GetDeviceInfo,PTP标准,nq0.g / rm.U("Refreshing GetDeviceInfo"),返回厂商/型号/固件/序列号/支持的操作-事件-属性表；影控台 14 字段模型 fo0
+0x1002,4098,OpenSession,PTP标准,nq0.N,SessionID=1；遇 0x201E 先 CloseSession 重试
+0x1003,4099,CloseSession,PTP标准,nq0.a / nq0.b / nq0.d,nq0.d 带 error 日志
+0x1004,4100,GetStorageIDs,PTP标准,nq0.n,存储卡枚举
+0x1005,4101,GetStorageInfo,PTP标准,nq0.o,容量/剩余/读写属性
+0x1007,4103,GetObjectHandles,PTP标准,nq0.i,按存储+格式枚举对象
+0x1008,4104,GetObjectInfo,PTP标准,nq0.k,单对象元数据
+0x1009,4105,GetObject,PTP标准,zn 调用,取整对象（未在主路径使用，回退到 0x9421）
+0x100A,4106,GetThumb,PTP标准,zn 调用,取缩略图（回退到 0x920F 取 FHD 预览）
+0x100B,4107,DeleteObject,PTP标准,ci.b("Gallery DeleteObject failed handle=0x"),删除后查 0x2009/0x200D/0x200E
+0x100E,4110,InitiateCapture,PTP标准,nq0.q / rm.e,普通拍摄
+0x100F,4111,FormatStore,PTP标准,nq0.f / rm.v,格式化存储
+0x1012,4114,SetObjectProtection,PTP标准,nq0.S / ci.p,保护位
+0x1014,4116,GetDevicePropDesc,PTP标准,nq0.h / tn.n,读单个属性的类型/getSet/默认值/当前值/取值范围或枚举
+0x1015,4117,GetDevicePropValue,PTP标准,nq0.m,读单个属性当前值（不支持时回退 0x943B）
+0x1016,4118,SetDevicePropValue,PTP标准,nq0.T / cn.d,写单个属性（不支持时回退 0x943C）
+0x101B,4123,GetPartialObject,PTP标准,nq0.l / ci.d,分段下载大文件；失败回退 0x9431
+0x90C0,37056,Nikon InitiateCaptureRecInSdram,Nikon扩展,nq0.s / rm.e("Nikon SDRAM capture command accepted"),无机内存储卡时把照片拍到 SDRAM
+0x90C2,37058,Nikon ChangeCameraMode,Nikon扩展,cn.a("sending Nikon ChangeCameraMode PC camera"),参数 0=PC camera 模式
+0x90C8,37064,Nikon DeviceReady,Nikon扩展,nq0.u / cn.i,连接后轮询直到 0x2001；繁忙返回 0x2019
+0x90CA,37066,Nikon GetVendorPropCodes(传统属性目录),Nikon扩展,nq0.y / xg0.h("Legacy Nikon property catalog 0x90CA failed"),一次性拉回属性码表（传统）
+0x9203,37379,Nikon GetLiveViewImage(首选),Nikon扩展,nq0.z / rm.O,取实时取景帧；rm.O 先试此码再回退 0x9428
+0x9207,37383,Nikon InitiateCaptureRecInMedia,Nikon扩展,nq0.r / rm.b("Burst capture started"),连拍/写卡拍摄
+0x9209,37385,Nikon GetVendorPropCodes,Nikon扩展,nq0.p,返回属性码列表（本版本未见调用，作为 0x90CA 同族存在）
+0x920A,37386,Nikon StartMovieRecord,Nikon扩展,nq0.K / rm.s0("Sending Nikon StartMovieRecord"),开始录像
+0x920B,37387,Nikon EndMovieRecord,Nikon扩展,nq0.v / rm.x0("Stopping recording with Nikon EndMovieRecord"),停止录像
+0x920C,37388,Nikon TerminateCapture,Nikon扩展,nq0.L / rm.D0("Nikon TerminateCapture"),终止连拍/长曝光
+0x920F,37391,Nikon GetFhdPicture,Nikon扩展,nq0.w,取 FHD 预览 JPEG（校验 FFD8/FFD9）
+0x935A,37722,Nikon ConfirmPairing,Nikon扩展,nq0.t / rm.j("Pairing accepted, reconnecting full-session"),提交 4 位配对码
+0x9412,37906,Nikon GetIptcPresetInfo,Nikon扩展,nq0.x / rm.N,读 IPTC 预设（1..10）
+0x9413,37907,Nikon SetIptcPresetInfo,Nikon扩展,nq0.J / rm.l0,写 IPTC 预设
+0x9421,37921,Nikon GetObjectEx,Nikon扩展,nq0.B / zn,整对象读取的尼康扩展版本
+0x9428,37928,Nikon GetLiveViewImage(备选),Nikon扩展,nq0.A / rm.O,取景帧回退路径
+0x9431,37937,Nikon GetPartialObjectEx,Nikon扩展,nq0.F / ci.d,大文件分段读
+0x9434,37940,Nikon GetObjectsMetaData,Nikon扩展,nq0.C / ci.i("Gallery GetObjectsMetaData"),批量取对象元数据 v2（每条≥24字节）
+0x9435,37941,Nikon ChangeApplicationMode,Nikon扩展,cn.a("sending Nikon ChangeApplicationMode ON"),参数 1=进入应用（远程）模式
+0x9439,37945,Nikon GetAllDevicePropValues(现代属性目录),Nikon扩展,nq0.G / xg0.h("Modern Nikon property catalog 0x9439 failed"),一次性拉回全部属性与当前值
+0x943A,37946,GetDevicePropDescEx,Nikon扩展,nq0.h 回退分支,属性描述的扩展版本
+0x943B,37947,GetDevicePropValueEx,Nikon扩展,nq0.m 回退分支,属性值扩展版本
+0x943C,37948,SetDevicePropValueEx,Nikon扩展,nq0.T 回退分支,属性写入扩展版本
+0x943D,37949,Nikon RegisterDevicePropGroup,Nikon扩展,nq0.I / g60.m("Nikon DevicePropValueList"),注册属性组后由事件推送 DevicePropValueList 增量更新
+0x9445,37957,Nikon InitiateOpenCaptureV,Nikon扩展,nq0.H / rm.t0("GetOpenCaptureInfo before"),开启特殊拍摄（间隔/焦点包围等）
+0x9446,37958,Nikon TerminateOpenCaptureV,Nikon扩展,nq0.M / rm.E0("Nikon TerminateOpenCaptureV"),结束特殊拍摄
+0x9447,37959,Nikon GetOpenCaptureInfoV,Nikon扩展,nq0.E,查询特殊拍摄状态
+0x9523,38179,Nikon UpdateGpsData,Nikon扩展,nq0.O("Nikon UpdateGpsData"),手机 GPS 写入相机（41 字节负载）
+0x952A,38186,Nikon UpdateClockData,Nikon扩展,nq0.O("Nikon UpdateClockData"),校时（10 字节负载）
+0x9804,38916,Nikon SetObjectPropValue,Nikon扩展,nq0.V / ci.q("Rating must be between zero and five stars"),写对象属性（星级评分）

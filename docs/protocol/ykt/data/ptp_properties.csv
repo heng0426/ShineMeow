@@ -1,0 +1,340 @@
+﻿prop_id_hex,prop_id_dec,name,settable_flag,enum_values,enum_detail
+0x5001,20481,Battery Level,True,0,
+0x5003,20483,Image Size,True,0,
+0x5004,20484,Image Quality,True,13,0=JPEG/HEIF (BASIC); 1=JPEG/HEIF (BASIC★); 2=JPEG/HEIF (NORMAL); 3=JPEG/HEIF (NORMAL★); 4=JPEG/HEIF (FINE); 5=JPEG/HEIF (FINE★); 7=RAW; 8=RAW+JPEG/HEIF (BASIC); 9=RAW+JPEG/HEIF (BASIC★); 10=RAW+JPEG/HEIF (NORMAL); 11=RAW+JPEG/HEIF (NORMAL★); 12=RAW+JPEG/HEIF (FINE); 13=RAW+JPEG/HEIF (FINE★)
+0x5005,20485,White Balance,True,10,2=Auto; 4=Sunny; 5=Fluorescent; 6=Incandescent; 7=Flash; 32784=Cloudy; 32785=Shade; 32786=Choose color temperature; 32787=Preset manual; 32790=Natural light auto
+0x5007,20487,Aperture,True,0,
+0x5008,20488,Focal Length,True,0,
+0x500A,20490,Focus Mode,True,5,1=Manual focus (MF); 32784=Single AF(AF-S); 32785=Continuous AF(AF-C); 32786=AF mode auto-switch(AF-A); 32787=Full time AF(AF-F)
+0x500B,20491,Metering Mode,True,4,2=Center-weighted metering; 3=Matrix metering; 4=Spot metering; 32784=Highlight-weighted metering
+0x500C,20492,Flash Mode,True,6,2=Flash off; 4=Eye reduction flash; 32784=Normal flash; 32785=Normal flash + slow shutter; 32786=Rear curtain flash; 32787=Eye reduction + slow shutter
+0x500D,20493,Exposure Time,True,0,
+0x500E,20494,Shooting Mode,True,10,1=[M] Manual; 2=[P] Program auto; 3=[A] Aperture priority auto; 4=[S] Shutter priority auto; 32784=[AutoMode] AUTO; 32792=[Scene Mode] SCENE; 32848=[UserMode] U1; 32849=[UserMode] U2; 32850=[UserMode] U3; 32851=[UserMode] U4
+0x500F,20495,ISO,True,0,
+0x5010,20496,Exposure Compensation,True,0,
+0x5011,20497,Date / Time,True,0,
+0x5013,20499,Release Mode,True,10,1=Single-frame shooting; 2=Continuous high-speed shooting; 32784=Continuous low-speed shooting; 32785=Self-timer; 32793=Continuous high-speed shooting (Extended); 33024=Quick setting position; 33039=High-speed frame capture (C15); 33054=High-speed frame capture (C30); 33084=High-speed frame capture (C60); 33144=High-speed frame capture (C120)
+0x5018,20504,Burst Number,True,0,
+0x501C,20508,AF-area mode,True,0,
+0x501E,20510,Artist,True,0,
+0x501F,20511,Copyright,True,0,
+0xD016,53270,RAW Compression Type,True,3,0=Lossless compressed; 3=High efficiency★; 4=High efficiency
+0xD017,53271,WB Tune Auto,True,0,
+0xD018,53272,WB Tune Incandescent,True,0,
+0xD019,53273,WB Tune Fluorescent,True,0,
+0xD01A,53274,WB Tune Sunny,True,0,
+0xD01B,53275,WB Tune Flash,True,0,
+0xD01C,53276,WB Tune Cloudy,True,0,
+0xD01D,53277,WB Tune Shade,True,0,
+0xD01E,53278,WB Color Temp,True,0,
+0xD01F,53279,WB Preset Data No,True,6,1=d-1; 2=d-2; 3=d-3; 4=d-4; 5=d-5; 6=d-6
+0xD021,53281,WB Preset Data Comment 1,True,0,
+0xD022,53282,WB Preset Data Comment 2,True,0,
+0xD023,53283,WB Preset Data Comment 3,True,0,
+0xD024,53284,WB Preset Data Comment 4,True,0,
+0xD026,53286,WB Preset Data Value 1,True,0,
+0xD027,53287,WB Preset Data Value 2,True,0,
+0xD028,53288,WB Preset Data Value 3,True,0,
+0xD029,53289,WB Preset Data Value 4,True,0,
+0xD02F,53295,Non-CPU lens data – Maximum aperture,True,0,
+0xD030,53296,Capture Area Crop,True,4,0=FX; 2=DX; 4=1:1; 5=16:9
+0xD032,53298,Color Space,True,3,0=sRGB; 1=Adobe RGB; 100=BT.2100
+0xD034,53300,,,3,0=50 Hz; 1=60 Hz; 255=Auto
+0xD038,53304,WB Preset Data Comment 5,True,0,
+0xD039,53305,WB Preset Data Comment 6,True,0,
+0xD03A,53306,WB Tune Preset 5,True,0,
+0xD03B,53307,WB Tune Preset 6,True,0,
+0xD03C,53308,WB Preset Protect 5,True,0,
+0xD03D,53309,WB Preset Protect 6,True,0,
+0xD041,53313,Custom Setting Bank B,True,0,
+0xD042,53314,Custom Setting Bank C,True,0,
+0xD043,53315,Custom Setting Bank D,True,0,
+0xD044,53316,Custom Setting Bank Name,True,0,
+0xD046,53318,AF Still Lock-On Across,True,0,
+0xD047,53319,AF Still Lock-On Move,True,0,
+0xD048,53320,Dynamic AF on AF-C,True,3,0=Release; 2=Focus/ Release; 3=Focus
+0xD049,53321,Dynamic AF on AF-S,True,2,0=Release; 3=Focus
+0xD04F,53327,Focus point wrap-around,True,2,0=Off; 1=On
+0xD053,53331,Enable Copyright,True,2,0=Off; 1=On
+0xD054,53332,Auto ISO Control,True,2,0=Off; 1=On
+0xD055,53333,ISO Step,True,2,2=1/3 step; 6=1 step
+0xD056,53334,Exposure EV Step,True,3,2=1/3 step (correction 1/3 step); 3=1/2 step (correction 1/2 step); 6=1 step (correction 1/3 step)
+0xD059,53337,Center-Weighted Range,True,3,0=Small; 1=Standard; 255=Average
+0xD05A,53338,Exposure Base Comp Matrix,True,0,
+0xD05B,53339,Exposure Base Comp Center,True,0,
+0xD05C,53340,Exposure Base Comp Spot,True,0,
+0xD05D,53341,Photo AF-area mode,True,15,2=Dynamic AF (S); 32784=Single-point AF; 32785=Auto-area AF; 32786=3D-Tracking; 32787=Dynamic AF(M); 32788=Dynamic AF(L); 32791=Pinpoint AF; 32792=Wide-area AF (S); 32793=Wide-area AF (L); 32794=Wide-area AF (L - Person); 32795=Wide-area AF (L - Animal); 32798=Wide-area AF (C1); 32799=Wide-area AF (C2); 32800=Auto-area AF (Person); 32801=Auto-area AF (Animal)
+0xD060,53344,IPTC Preset Select,True,14,0=Off; 1=Preset No.1; 2=Preset No.2; 3=Preset No.3; 4=Preset No.4; 5=Preset No.5; 6=Preset No.6; 7=Preset No.7; 8=Preset No.8; 9=Preset No.9; 10=Preset No.10; 11=Preset No.11; 12=Preset No.12; 13=Preset No.13
+0xD061,53345,Still Focus Mode,True,4,0=AF-S; 1=AF-C; 4=MF; 5=AF-A
+0xD068,53352,Continuous Low Speed,True,7,1=1 fps; 2=2 fps; 3=3 fps; 4=4 fps; 5=5 fps; 6=6 fps; 7=7 fps
+0xD069,53353,Burst Max Number,True,0,
+0xD06A,53354,Exposure Delay,True,6,0=Off; 2=0.2 sec.; 5=0.5 sec.; 10=1 sec.; 20=2 sec.; 30=3 sec.
+0xD06B,53355,Long Exposure NR,True,2,0=Off; 1=On
+0xD06C,53356,Numbering Mode,True,2,0=Off; 1=On
+0xD070,53360,High ISO NR,True,4,0=Off; 2=Low; 3=Normal; 4=High
+0xD072,53362,Artist Text,True,0,
+0xD073,53363,Copyright Text,True,0,
+0xD074,53364,Flash Sync Speed,True,0,
+0xD075,53365,Flash Slow Speed Limit,True,12,65537=1 sec.; 65538=1/2 sec.; 65540=1/4 sec.; 65544=1/8 sec.; 65551=1/15 sec.; 65566=1/30 sec.; 65596=1/60 sec.; 131073=2 sec.; 262145=4 sec.; 524289=8 sec.; 983041=15 sec.; 1966081=30 sec.
+0xD078,53368,,,5,0=AE & flash bracketing; 1=AE bracketing; 2=Flash bracketing; 3=WB bracketing; 4=ADL bracketing
+0xD079,53369,Auto bracketing(mode M),True,5,0=Flash/speed; 1=Flash/speed/aperture; 2=Flash/aperture; 3=Flash; 4=Flash/ISO sensitivity
+0xD07A,53370,Bracketing Order,True,2,0=[0] -> [-] -> [+]; 1=[-] -> [0] -> [+]
+0xD08A,53386,Slot empty release lock,True,2,0=Release locked; 1=Enable release
+0xD08D,53389,Enable AF Area Point,True,2,0=All points; 1=Skip
+0xD08F,53391,Image Sensor Cleaning,True,2,0=Cleaning off; 2=Clean at shutdown
+0xD090,53392,Comment String,True,0,
+0xD091,53393,Enable Comment,True,2,0=Off; 1=On
+0xD092,53394,Orientation Sensor Mode,True,2,0=Off; 1=On
+0xD093,53395,Non-CPU lens data – Lens number,True,0,
+0xD09F,53407,Face detection on matrix metering,True,2,0=Off; 1=On
+0xD0A0,53408,Image size/frame rate,True,0,
+0xD0A2,53410,Microphone sensitivity,True,3,0=Auto sensitivity; 1=Manual sensitivity; 2=Microphone off
+0xD0A3,53411,Movie Record Destination,True,2,1=Slot 1; 2=Slot 2
+0xD0A7,53415,Movie Quality,True,0,
+0xD0A8,53416,Microphone sensitivity – Manual sensitivity,True,0,
+0xD0AA,53418,Movie Wind Noise Reduction,True,2,0=Off; 1=On
+0xD0AC,53420,Frequency response,True,2,0=Wide range; 1=Vocal range
+0xD0AD,53421,Movie Auto ISO,True,2,0=Off; 1=On
+0xD0AE,53422,Video ISO sensitivity settings – Maximum sensitivity,True,0,
+0xD0AF,53423,Movie File Type,True,7,2049=H.264 8-bit (MP4); 67584=H.265 8-bit (MOV); 68096=H.265 10-bit (MOV); 134146=N-RAW 12-bit (NEV); 1051136=ProRes 422 HQ 10-bit (MOV); 1117184=ProRes RAW HQ 12-bit (MOV); 3214339=R3D NE 12-bit (R3D)
+0xD0B4,53428,Base ISO,True,0,
+0xD0B5,53429,Actual ISO,True,0,
+0xD0B6,53430,RAW Image Size,True,0,
+0xD0B7,53431,Flicker Reduction Setting,True,2,0=Off; 1=On
+0xD0BA,53434,Diffraction Compensation,True,2,0=Off; 1=On
+0xD0BC,53436,Movie Auto Distortion,True,2,0=Off; 1=On
+0xD0C0,53440,Enable Bracketing,True,2,0=Off; 1=On
+0xD0C1,53441,AE Bracketing Step,True,12,2=0.3; 3=0.5; 4=0.7; 6=1.0; 8=1.3; 9=1.5; 10=1.7; 12=2.0; 14=2.3; 15=2.5; 16=2.7; 18=3.0
+0xD0C2,53442,AE Bracketing Pattern,True,4,"1027=3 images (normal, under and over); 1029=5 images (normal, 2 unders and 2 overs); 1031=7 images (normal, 3 unders and 3 overs); 1033=9 images (normal, 4 unders and 4 overs)"
+0xD0C3,53443,AE Bracketing Count,True,0,
+0xD0C4,53444,WB Bracketing Step,True,3,1=1 EV; 2=2 EV; 3=3 EV
+0xD0C5,53445,WB Bracketing Pattern,True,5,"0=0 image; 1027=3 images (normal, under and over); 1029=5 images (normal, 2 unders and 2 overs); 1031=7 images (normal, 3 unders and 3 overs); 1033=9 images (normal, 4 unders and 4 overs)"
+0xD0C6,53446,ADL Bracketing Pattern,True,7,0=0 shots; 2=2 shots (Off -> User setting); 3=3 shots (Off -> Low -> Normal); 4=4 shots (Off -> Low -> Normal -> High); 5=5 shots (Off -> Low -> Normal -> High -> Extra high); 261=5 shots (Off -> Low -> Normal -> High -> Extra high1); 517=5 shots (Low -> Normal -> High -> Extra high1 -> Extra high2)
+0xD0C7,53447,ADL Bracketing Step,True,7,2=Low; 3=Normal; 4=High; 5=Extra high; 261=Extra high 1; 517=Extra high 2; 65535=Auto
+0xD0CD,53453,Save Focus Position,True,2,0=Off; 1=On
+0xD0E0,53472,Lens ID,True,0,
+0xD0E1,53473,Lens Sort,True,0,
+0xD0E2,53474,Lens Type F,True,0,
+0xD0E3,53475,Lens Focal Min,True,0,
+0xD0E4,53476,Lens Focal Max,True,0,
+0xD0E5,53477,Lens Aperture Min,True,0,
+0xD0E6,53478,Lens Aperture Max,True,0,
+0xD0E7,53479,Lens Type ML,True,0,
+0xD0F6,53494,Still Capture Mode Quick,True,0,
+0xD0F7,53495,Vignette Control,True,4,0=Off; 2=Low; 3=Normal; 4=High
+0xD0F8,53496,Auto Distortion,True,2,0=Off; 1=On
+0xD0FC,53500,User Mode,True,5,19=P; 20=S; 21=A; 22=M; 23=Auto
+0xD100,53504,Shutter Speed,True,0,
+0xD102,53506,Warning Status,True,0,
+0xD104,53508,AF Lock Status,True,2,0=Lock released; 1=Locked
+0xD105,53509,AE Lock Status,True,2,0=Lock released; 1=Locked
+0xD106,53510,FV Lock Status,True,2,0=Lock released; 1=Locked
+0xD109,53513,Flexible Program,True,0,
+0xD10C,53516,,,3,0=Card; 1=SDRAM; 2=Card and SDRAM
+0xD112,53522,TV Lock Setting,True,2,0=Off; 1=On
+0xD113,53523,AV Lock Setting,True,2,0=Off; 1=On
+0xD118,53528,Exposure comp. for flash,True,2,0=Entire frame; 1=Background only
+0xD119,53529,Secondary slot function – JPEG+JPEG division recording,True,0,
+0xD121,53537,External Speedlight Status,True,0,
+0xD122,53538,External Speedlight Source,True,0,
+0xD124,53540,Flash Compensation,True,0,
+0xD125,53541,New External Speedlight Mode,True,0,
+0xD126,53542,Internal Flash Compensation,True,0,
+0xD12D,53549,External Speedlight Multi Flash Mode,True,0,
+0xD12E,53550,Connection Path,True,0,
+0xD12F,53551,AWB Lock Status,True,2,0=Lock released; 1=Locked
+0xD130,53552,HDR Mode,True,3,0=Off; 1=On (single photo); 257=On (Continuous)
+0xD132,53554,HDR Strength,True,5,2=Low; 3=Normal; 4=High; 5=Extra high; 65535=Auto
+0xD133,53555,HDR Save Individual Images,True,2,0=Off; 1=On
+0xD138,53560,Vibration Reduction,True,3,0=Off; 1=Normal; 2=Sports
+0xD141,53569,WB Auto Type,True,3,0=Keep overall atmosphere; 1=Keep warm lighting colors; 2=Keep white
+0xD148,53576,Slot2 Function,True,4,0=Overflow; 1=Backup; 2=RAW primary - JPEG secondary; 4=JPEG primary - JPEG secondary
+0xD14E,53582,Active D-Lighting,True,7,0=Off; 2=Low; 3=Normal; 4=High; 261=Extra high 1; 517=Extra high 2; 65535=Auto
+0xD14F,53583,WB Fluorescent Type,True,3,3=White fluorescent lamp; 4=Day white fluorescent lamp; 5=Daylight fluorescent lamp
+0xD150,53584,WB Tune Color Temp Fine,True,0,
+0xD152,53586,WB Tune Preset 1,True,0,
+0xD153,53587,WB Tune Preset 2,True,0,
+0xD154,53588,WB Tune Preset 3,True,0,
+0xD155,53589,WB Tune Preset 4,True,0,
+0xD156,53590,Primary Slot,True,2,1=Slot 1; 2=Slot 2
+0xD158,53592,WB Preset Protect 1,True,0,
+0xD159,53593,WB Preset Protect 2,True,0,
+0xD15A,53594,WB Preset Protect 3,True,0,
+0xD15B,53595,Active Folder,True,0,
+0xD15C,53596,WB Preset Protect 4,True,0,
+0xD15E,53598,WB Tune Natural,True,0,
+0xD164,53604,Auto ISO – Minimum Shutter Speed,True,0,
+0xD16A,53610,Auto ISO Sensitivity,True,2,0=On; 1=Off
+0xD16E,53614,Extended Shutter Speeds Manual,True,2,0=Off; 1=On
+0xD17A,53626,Low Light AF,True,0,
+0xD17B,53627,Apply settings to live view,True,2,0=Priority to shooting settings; 1=Ease of viewing
+0xD17C,53628,Movie AF Speed,True,0,
+0xD17D,53629,Movie AF Speed When To Apply,True,2,0=Always; 1=Only while recording
+0xD17E,53630,Movie AF Tracking Sensitivity,True,0,
+0xD180,53632,Flush Burst Prioritize,True,2,0=Speed priority; 1=Dimming accuracy priority
+0xD183,53635,Auto ISO – Maximum Sensitivity,True,0,
+0xD197,53655,Movie-Assign custom button-Shutter button,True,0,
+0xD199,53657,Auto ISO – Maximum Sensitivity with Flash,True,0,
+0xD19D,53661,Rec Lamp Brightness Movie,True,0,
+0xD19E,53662,Rec Lamp Brightness Timelapse,True,0,
+0xD1A4,53668,Live View Prohibition Condition,True,0,
+0xD1A6,53670,Photo / Video Selector,True,2,0=Photo mode; 1=Video mode
+0xD1A9,53673,Movie Aperture,True,0,
+0xD1AA,53674,ISO sensitivity (mode M),True,0,
+0xD1AB,53675,Movie Exposure Compensation,True,0,
+0xD1AC,53676,Live View Image Size,True,3,1=QVGA; 2=VGA; 3=XGA
+0xD1AD,53677,Silent shooting,True,2,0=Off; 1=On
+0xD1AF,53679,Exposure metering mode(video),True,3,2=Center-weighted metering; 3=Matrix metering; 32784=Highlight-weighted metering
+0xD1B0,53680,Exposure Display Status,True,0,
+0xD1B1,53681,Exposure Indicate Status,True,0,
+0xD1B2,53682,Info Display Error Status,True,0,
+0xD1B3,53683,Exposure Indicate Lightup,True,0,
+0xD1B4,53684,Continuous Shooting Count,True,0,
+0xD1B7,53687,Live View Temperature Status,True,5,0=Normal; 1=Medium low; 2=Medium high; 3=High; 4=Countdown
+0xD1B8,53688,Camera Live View Status,True,0,
+0xD1B9,53689,Detection Peaking,True,4,0=Off; 1=Low; 2=Normal; 3=High
+0xD1BA,53690,Monitor Off Status,True,0,
+0xD1BB,53691,Live View Image Status,True,0,
+0xD1BC,53692,Live View Image Compression,True,6,0=Basic - Size priority; 1=Basic - Quality priority; 2=Normal - Size priority; 3=Normal - Quality priority; 4=Fine - Size priority; 5=Fine - Quality priority
+0xD1BD,53693,Live View Zoom Area,True,0,
+0xD1C5,53701,Auto Flash ISO Sensitivity Control,True,2,0=Subject and background; 1=Subject only
+0xD1DE,53726,External Recording Control,True,2,0=Off; 1=On
+0xD1DF,53727,Highlight Brightness,True,0,
+0xD1ED,53741,SB Integration Flash Ready,True,0,
+0xD1F1,53745,Exposure Remaining,True,0,
+0xD1F2,53746,Active Slot,True,4,0=Card not inserted; 1=Slot 1; 2=Slot 2; 3=Slot 1 & slot 2
+0xD1F4,53748,ISO Auto Shutter Time Correction Value,True,0,
+0xD1F8,53752,Movie AF-area mode,True,7,32784=Single-point AF; 32785=Auto-area AF; 32792=Wide-area AF (S); 32793=Wide-area AF (L); 32798=Wide-area AF (C1); 32799=Wide-area AF (C2); 32819=Target tracking AF
+0xD1F9,53753,Movie Vibration Reduction,True,4,0=Off; 1=Normal; 2=Sports; 100=Same as photo settings
+0xD1FA,53754,Movie Focus Mode,True,4,0=AF-S; 1=AF-C; 2=AF-F; 4=MF
+0xD1FB,53755,Record Time Codes,True,3,0=Off; 1=On; 2=On (with HDMI external output)
+0xD1FC,53756,Count Up Method,True,2,0=Rec Run; 1=Free Run
+0xD1FD,53757,Time Code Origin,True,0,
+0xD1FE,53758,Drop Frame,True,2,0=Off; 1=On
+0xD200,53760,,,31,1=Standard; 2=Neutral; 3=Vivid; 4=Monochrome; 5=Portrait; 6=Landscape; 7=Flat; 8=Auto; 9=Flat Monochrome; 10=Deep Tone Monochrome; 11=Rich Tone Portrait; 101=Dream; 102=Morning; 103=Pop; 104=Sunday; 105=Somber; 106=Drama; 107=Silence; 108=Bleach; 109=Melancholic; 110=Pure; 111=Denim; 112=Toy; 113=Sepia; 114=Blue; 115=Warm; 116=Pink; 117=Charcoal; 118=Graphite; 119=Binary; 120=Carbon
+0xD20D,53773,Electronic Front Curtain Shutter,True,0,
+0xD20E,53774,Movie Reset Shooting Menu,True,0,
+0xD20F,53775,Movie Capture Area Crop,True,2,0=FX; 2=DX
+0xD211,53777,Movie WB Auto Type,True,3,0=Keep overall atmosphere; 1=Keep warm lighting colors; 2=Keep white
+0xD212,53778,Movie WB Tune Auto,True,0,
+0xD213,53779,Movie WB Tune Incandescent,True,0,
+0xD214,53780,Movie WB Fluorescent Type,True,3,3=White fluorescent lamp; 4=Day white fluorescent lamp; 5=Daylight fluorescent lamp
+0xD215,53781,Movie WB Tune Fluorescent,True,0,
+0xD216,53782,Movie WB Tune Sunny,True,0,
+0xD217,53783,Movie WB Tune Cloudy,True,0,
+0xD218,53784,Movie WB Tune Shade,True,0,
+0xD21A,53786,Movie WB Color Temp,True,0,
+0xD21B,53787,Movie WB Tune Color Temp,True,0,
+0xD21C,53788,Movie WB Preset Data No,True,6,1=d-1; 2=d-2; 3=d-3; 4=d-4; 5=d-5; 6=d-6
+0xD21D,53789,Movie WB Preset Data Comment 1,True,0,
+0xD21E,53790,Movie WB Preset Data Comment 2,True,0,
+0xD21F,53791,Movie WB Preset Data Comment 3,True,0,
+0xD220,53792,Movie WB Preset Data Comment 4,True,0,
+0xD221,53793,Movie WB Preset Data Comment 5,True,0,
+0xD222,53794,Movie WB Preset Data Comment 6,True,0,
+0xD223,53795,Movie WB Preset Data Value 1,True,0,
+0xD224,53796,Movie WB Preset Data Value 2,True,0,
+0xD225,53797,Movie WB Preset Data Value 3,True,0,
+0xD226,53798,Movie WB Preset Data Value 4,True,0,
+0xD227,53799,Movie WB Preset Data Value 5,True,0,
+0xD228,53800,Movie WB Preset Data Value 6,True,0,
+0xD229,53801,Movie WB Tune Preset 1,True,0,
+0xD22A,53802,Movie WB Tune Preset 2,True,0,
+0xD22B,53803,Movie WB Tune Preset 3,True,0,
+0xD22C,53804,Movie WB Tune Preset 4,True,0,
+0xD22D,53805,Movie WB Tune Preset 5,True,0,
+0xD22E,53806,Movie WB Tune Preset 6,True,0,
+0xD22F,53807,Movie WB Preset Protect 1,True,2,0=Off; 1=On
+0xD230,53808,Movie WB Preset Protect 2,True,2,0=Off; 1=On
+0xD231,53809,Movie WB Preset Protect 3,True,2,0=Off; 1=On
+0xD232,53810,Movie WB Preset Protect 4,True,2,0=Off; 1=On
+0xD233,53811,Movie WB Preset Protect 5,True,2,0=Off; 1=On
+0xD234,53812,Movie WB Preset Protect 6,True,2,0=Off; 1=On
+0xD236,53814,Movie Noise Reduction Hi ISO,True,4,0=Off; 2=Low; 3=Normal; 4=High
+0xD237,53815,Movie Active Picture Control,True,32,1=Standard; 2=Neutral; 3=Vivid; 4=Monochrome; 5=Portrait; 6=Landscape; 7=Flat; 8=Auto; 9=Flat Monochrome; 10=Deep Tone Monochrome; 11=Rich Tone Portrait; 100=Same as photo settings; 101=Dream; 102=Morning; 103=Pop; 104=Sunday; 105=Somber; 106=Drama; 107=Silence; 108=Bleach; 109=Melancholic; 110=Pure; 111=Denim; 112=Toy; 113=Sepia; 114=Blue; 115=Warm; 116=Pink; 117=Charcoal; 118=Graphite; 119=Binary; 120=Carbon
+0xD239,53817,Exposure Base Comp Highlight,True,0,
+0xD23A,53818,Movie White Balance,True,11,2=Auto; 4=Sunny; 5=Fluorescent; 6=Incandescent; 7=Flash; 32784=Cloudy; 32785=Shade; 32786=Choose color temperature; 32787=Preset manual; 32789=Same as photo settings; 32790=Natural light auto
+0xD23B,53819,Movie Active D-Lighting,True,5,0=Off; 2=Low; 3=Normal; 4=High; 5=Extra high
+0xD23C,53820,Movie WB Tune Natural,True,0,
+0xD23D,53821,Movie Attenuator,True,2,0=Off; 1=On
+0xD23E,53822,Movie Vignette Control,True,4,0=Off; 2=Low; 3=Normal; 4=High
+0xD23F,53823,Movie Diffraction Compensation,True,2,0=Off; 1=On
+0xD303,54019,Use Device Stage Flag,True,0,
+0xD314,54036,Electronic VR,True,18,0=Off; 1=On; 2=High sensitivity; 3=Rear; 4=Stereo(binaural); 5=5 sec.; 6=Airplanes; 7=Flat; 8=8 shots; 10=10 sec.; 16=16 shots; 20=2.0 sec.; 30=3.0 sec.; 32=32 shots; 100=Same as photo settings; 255=Whole area; 257=On (extend); 513=On (synch)
+0xD406,54278,Session Initiator Version Info,True,0,
+0x1D000,118784,Video file type - ProRes 422 HQ 10-bit(MOV) tone mode,True,0,
+0x1D001,118785,Video file type - H.265 10-bit (MOV) tone mode,True,0,
+0x1D002,118786,Special Shooting Mode,True,0,
+0x1D004,118788,Movie Orientation Sensor Mode,True,0,
+0x1D005,118789,AF Subject Detection,True,0,
+0x1D006,118790,Movie AF Subject Detection,True,0,
+0x1D007,118791,View Mode Ease of Viewing,True,0,
+0x1D008,118792,View Mode White Balance,True,0,
+0x1D009,118793,View Mode WB Color Temp,True,0,
+0x1D00A,118794,View Mode WB Tune Color Temp,True,0,
+0x1D00B,118795,View Mode Picture Control,True,0,
+0x1D00C,118796,View Mode Brightness Shadow,True,0,
+0x1D00E,118798,Starlight View,True,0,
+0x1D00F,118799,Movie TV Lock Setting,True,0,
+0x1D010,118800,Movie AV Lock Setting,True,0,
+0x1D011,118801,Silent Mode,True,0,
+0x1D012,118802,Shutter Sound Effect,True,0,
+0x1D014,118804,AF When Subject Not Detected,True,0,
+0x1D015,118805,Focus Point Lock,True,0,
+0x1D016,118806,Movie Focus Point Lock,True,0,
+0x1D017,118807,Skin Softening,True,0,
+0x1D018,118808,Movie Skin Softening,True,0,
+0x1D019,118809,Portrait Impression Balance,True,0,
+0x1D01A,118810,Movie Portrait Impression Balance,True,0,
+0x1D01B,118811,Movie Extended Shutter Speeds Manual,True,0,
+0x1D01C,118812,Tone Mode,True,0,
+0x1D01D,118813,Picture Control (HLG),True,0,
+0x1D01E,118814,Extended Over Sampling,True,0,
+0x1D01F,118815,Movie Extended ISO Step Manual,True,0,
+0x1D025,118821,Pre-Capture Pre-Release Burst,True,0,
+0x1D026,118822,Pre-Capture Post-Release Burst,True,0,
+0x1D028,118824,Video file type – N-RAW 12-bit (NEV) tone mode,True,0,
+0x1D029,118825,Video file type - ProRes RAW HQ 12-bit(MOV) tone mode,True,0,
+0x1D02A,118826,Movie Quality N-RAW,True,0,
+0x1D031,118833,High Frequency Flicker Reduction,True,0,
+0x1D032,118834,Movie High Frequency Flicker Reduction,True,0,
+0x1D033,118835,Hi-Res Zoom,True,0,
+0x1D036,118838,View Mode Show Effects Of Settings,True,0,
+0x1D03B,118843,MF Subject Detection Area,True,0,
+0x1D03C,118844,Link VR to Focus Point,True,0,
+0x1D03D,118845,Shutter Speed(high frequency flicker reduction),True,0,
+0x1D03F,118847,Movie MF Subject Detection Area,True,0,
+0x1D041,118849,Enable DX Image Size,True,0,
+0x1D042,118850,Image Size DX,True,0,
+0x1D043,118851,Movie Digital Flicker Reduction,True,0,
+0x1D045,118853,Pixel Shift Shooting,True,0,
+0x1D046,118854,Wide Area AF C1,True,0,
+0x1D047,118855,Wide Area AF C2,True,0,
+0x1D048,118856,Movie Wide Area AF C1,True,0,
+0x1D049,118857,Movie Wide Area AF C2,True,0,
+0x1D04A,118858,Non-CPU lens data – Focal length (mm),True,0,
+0x1D04B,118859,Non-CPU lens data – Maximum aperture,True,0,
+0x1D04C,118860,Non-CPU lens data – Lens Name,True,0,
+0x1D04D,118861,Audio Input Selection,True,0,
+0x1D04E,118862,Pixel Shift Shooting Number Of Shots,True,0,
+0x1D04F,118863,Pixel Shift Shooting Delay,True,0,
+0x1D050,118864,Pixel Shift Shooting Interval,True,0,
+0x1D051,118865,Pixel Shift Shooting Status,True,0,
+0x1D05F,118879,Product Preview Mode,True,0,
+0x1D060,118880,Video Self Timer,True,0,
+0x1D062,118882,Dehaze Mode,True,0,
+0x1D063,118883,Dehaze Strength,True,0,
+0x1D064,118884,Movie Breathing Compensation,True,0,
+0x1D065,118885,Movie 32-bit Float Audio Recording,True,0,
+0x1D067,118887,Movie OZO Audio Control,True,0,
+0x1D068,118888,Movie Audio Directivity,True,0,
+0x1D069,118889,Movie Self Portrait Mode Oriented,True,0,
+0x1D070,118896,Movie Audio Input Sensitivity,True,0,
+0x1D071,118897,Movie Power Hi-Res Zoom Collab,True,0,
+0x1D072,118898,REC Start End Sound,True,0,
+0x1D073,118899,Power Zoom Position,True,0,
+0x1D074,118900,Movie Shutter Mode,True,0,
+0x1D075,118901,Movie Shutter Angle,True,0,
+0x1D09D,118941,Movie Base ISO Sensitivity,True,0,
+0x1D09E,118942,ISO sensitivity,True,0,
+0x1D0A1,118945,Focus Display AFC,True,0,

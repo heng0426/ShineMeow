@@ -1,0 +1,35 @@
+﻿prop_hex,prop_dec,name,format,read_via,notes
+0x5001,20481,BatteryLevel,u8 0-100,0x1014/0x1015,m80.k0 校验 type==2 且 0<=v<=100
+0x5005,20485,WhiteBalance,enum,字典,仅在 uy 表与 JY
+0x5007,20487,FNumber,u16,f/%.1f (v/100),参数轮 d30.a 第 3 位
+0x500A,20490,FocusMode,enum,0x1015,AF 链首位；1=MF
+0x500D,20493,ExposureTime(std),u32,0x1015,快门回退链第二位；%.4fs (v/10000)
+0x500E,20494,ExposureProgram,enum,0x1015,1=M 2=P 3=A 4=S 0x8010=AUTO
+0x500F,20495,ISO,u32,0x1015,回退链首位；显示 ISO+n
+0x5010,20496,ExpCompensation,i16,0x1015,%+.1fEV (v/1000)；参数轮 d30.a 第 1 位
+0x5016,20502,DigitalZoom(std),u32,字典,仅在 uy zoom 表
+0xD054,53332,AutoISO,u8,0x1015,0=Off 其他=On；照片模式 AutoISO 链首位
+0xD058,53336,NikonExpCompensation,i16,0x1015,ExpComp 回退链第二位
+0xD05D,53341,StillFocusMeteringMode,enum,字典,JY/FY/J00
+0xD061,53345,StillFocusMode,enum,0x1015,AF 链第二位；0=AF-S 1=AF-C 2=AF-F 3=MF(fixed) 5=AF-A
+0xD067,53351,AngleLevel,u32,0x1014,m80.r0 水平仪；v/65536 -> %.1f 度
+0xD0A4,53412,MovRecProhibitCond,u32 位图,0x1015,m80.e0 直接读 u32；录制禁止条件
+0xD0AD,53421,MovieISOAutoControl,u8,0x1015,视频模式 AutoISO 链首位
+0xD0B4,53428,ISOEx,u32,0x1015,ISO 回退链第二位
+0xD0B5,53429,ISOControlSensitivity,u32,0x1015,AutoISO 上限
+0xD100,53504,NikonShutterSpeed,u32,0x1014/0x1015,快门主码；枚举为空时由 min/max/step 合成；参数轮 d30.a 第 4 位
+0xD10B,53515,RecordingMedia,enum,字典,仅 uy 表
+0xD161,53601,NikonAutofocusMode,enum,0x1015,AF 链第三位；0=AF-S 1=AF-C 2=AF-A
+0xD16A,53610,AutoISOAlt,u8,0x1015,AutoISO 备用（两种模式都在链上）
+0xD1A2,53666,LiveViewStatus,enum,字典,仅 uy 表
+0xD1A3,53667,NikonLiveViewImageZoomRatio,u32,字典,仅 uy zoom 表
+0xD1A4,53668,LiveViewProhibit,u32 位图,0x1015,起取景失败时读它定位原因
+0xD1A6,53670,LiveViewSelector,u8,0x1015,m80.t0；data[0]!=0 即取景开启
+0xD1A8,53672,MovieShutterSpeed,u32,0x1015,视频快门；编码同 0xD100
+0xD1A9,53673,MovieFNumber,u16,0x1015,f/%.1f；参数轮 d30.b 第 3 位
+0xD1AA,53674,MovieISO,u32,0x1015,参数轮 d30.b 第 2 位
+0xD1AB,53675,MovieExpComp,i16,0x1015,%+.1fEV；参数轮 d30.b 第 1 位
+0xD1AC,53676,LiveViewImageSize,u8,0x1016 可写,d30.E0 / D20 / u20 写入（值 0/1/2/3/6）
+0xD1BD,53693,NikonLiveViewZoomArea,u32[],字典,仅 uy zoom 表
+0xD1F0,53744,ApplicationMode,u8 可写,0x1016,OZ 流程写入 1 进入远控
+0x1D033,118835,NikonHiResZoom(ext32),u32,字典,仅 uy zoom 表

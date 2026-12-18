@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 日志导出用：只暴露 cacheDir/logs（打包好的 zip）与 filesDir（崩溃记录） -->
+<paths>
+    <cache-path name="log_exports" path="logs/" />
+    <files-path name="app_files" path="." />
+</paths>

@@ -1,0 +1,339 @@
+0x5001	20481	Battery Level	电池电量	Y	0	
+0x5003	20483	Image Size	图像尺寸(JPG)	Y	0	
+0x5004	20484	Image Quality	图像品质(JPEG/RAW/RAW+JPEG)	Y	13	0=JPEG/HEIF (BASIC)(JPEG/HEIF 基本); 1=JPEG/HEIF (BASIC★)(JPEG/HEIF 基本★); 2=JPEG/HEIF (NORMAL)(JPEG/HEIF 标准); 3=JPEG/HEIF (NORMAL★)(JPEG/HEIF 标准★); 4=JPEG/HEIF (FINE)(JPEG/HEIF 精细); 5=JPEG/HEIF (FINE★)(JPEG/HEIF 精细★); 7=RAW; 8=RAW+JPEG/HEIF (BASIC)(RAW+JPEG/HEIF 基本); 9=RAW+JPEG/HEIF (BASIC★)(RAW+JPEG/HEIF 基本★); 10=RAW+JPEG/HEIF (NORMAL)(RAW+JPEG/HEIF 标准); 11=RAW+JPEG/HEIF (NORMAL★)(RAW+JPEG/HEIF 标准★); 12=RAW+JPEG/HEIF (FINE)(RAW+JPEG/HEIF 精细); 13=RAW+JPEG/HEIF (FINE★)(RAW+JPEG/HEIF 精细★)
+0x5005	20485	White Balance	白平衡	Y	10	2=Auto(自动); 4=Sunny(晴天); 5=Fluorescent(荧光灯); 6=Incandescent(白炽灯); 7=Flash(闪光灯); 32784=Cloudy(阴天); 32785=Shade(阴影); 32786=Choose color temperature(选择色温); 32787=Preset manual(预设手动); 32790=Natural light auto(自然光自动)
+0x5007	20487	Aperture	光圈	Y	0	
+0x5008	20488	Focal Length	焦距	Y	0	
+0x500A	20490	Focus Mode	对焦模式	Y	5	1=Manual focus (MF)(手动对焦(MF)); 32784=Single AF(AF-S)(单次 AF(AF-S)); 32785=Continuous AF(AF-C)(连续 AF(AF-C)); 32786=AF mode auto-switch(AF-A)(AF 自动切换(AF-A)); 32787=Full time AF(AF-F)(全时 AF(AF-F))
+0x500B	20491	Metering Mode	测光模式	Y	4	2=Center-weighted metering(中央重点测光); 3=Matrix metering(矩阵测光); 4=Spot metering(点测光); 32784=Highlight-weighted metering(高亮重点测光)
+0x500C	20492	Flash Mode	闪光模式	Y	6	2=Flash off(关闭闪光); 4=Eye reduction flash(防红眼闪光); 32784=Normal flash(普通闪光); 32785=Normal flash + slow shutter(普通闪光+慢门); 32786=Rear curtain flash(后帘同步闪光); 32787=Eye reduction + slow shutter(防红眼+慢门)
+0x500D	20493	Exposure Time	快门速度(曝光时间)	Y	0	
+0x500E	20494	Shooting Mode	拍摄模式	Y	10	1=[M] Manual(M 手动); 2=[P] Program auto(P 程序自动); 3=[A] Aperture priority auto(A 光圈优先自动); 4=[S] Shutter priority auto(S 快门优先自动); 32784=[AutoMode] AUTO(AUTO 全自动); 32792=[Scene Mode] SCENE(SCENE 场景模式); 32848=[UserMode] U1(U1 用户模式); 32849=[UserMode] U2(U2 用户模式); 32850=[UserMode] U3(U3 用户模式); 32851=[UserMode] U4(U4 用户模式)
+0x500F	20495	ISO	ISO 感光度	Y	0	
+0x5010	20496	Exposure Compensation	曝光补偿	Y	0	
+0x5011	20497	Date / Time	日期时间	Y	0	
+0x5013	20499	Release Mode	释放模式(单拍/连拍/自拍)	Y	10	1=Single-frame shooting(单张拍摄); 2=Continuous high-speed shooting(高速连拍); 32784=Continuous low-speed shooting(低速连拍); 32785=Self-timer(自拍定时); 32793=Continuous high-speed shooting (Extended)(高速连拍(扩展)); 33024=Quick setting position(快速设置位置); 33039=High-speed frame capture (C15)(高速帧捕获(C15)); 33054=High-speed frame capture (C30)(高速帧捕获(C30)); 33084=High-speed frame capture (C60)(高速帧捕获(C60)); 33144=High-speed frame capture (C120)(高速帧捕获(C120))
+0x5018	20504	Burst Number	连拍张数	Y	0	
+0x501C	20508	AF-area mode	AF 区域模式	Y	0	
+0x501E	20510	Artist	作者	Y	0	
+0x501F	20511	Copyright	版权信息	Y	0	
+0xD016	53270	RAW Compression Type	RAW 压缩类型	Y	3	0=Lossless compressed(无损压缩); 3=High efficiency★(高效压缩★); 4=High efficiency(高效压缩)
+0xD017	53271	WB Tune Auto	白平衡微调(自动)	Y	0	
+0xD018	53272	WB Tune Incandescent	白平衡微调(白炽灯)	Y	0	
+0xD019	53273	WB Tune Fluorescent	白平衡微调(荧光灯)	Y	0	
+0xD01A	53274	WB Tune Sunny	白平衡微调(晴天)	Y	0	
+0xD01B	53275	WB Tune Flash	白平衡微调(闪光灯)	Y	0	
+0xD01C	53276	WB Tune Cloudy	白平衡微调(阴天)	Y	0	
+0xD01D	53277	WB Tune Shade	白平衡微调(阴影)	Y	0	
+0xD01E	53278	WB Color Temp	白平衡色温	Y	0	
+0xD01F	53279	WB Preset Data No	白平衡预设编号	Y	6	1=d-1(库 d-1); 2=d-2(库 d-2); 3=d-3(库 d-3); 4=d-4(库 d-4); 5=d-5(库 d-5); 6=d-6(库 d-6)
+0xD021	53281	WB Preset Data Comment 1	白平衡预设注释 1	Y	0	
+0xD022	53282	WB Preset Data Comment 2	白平衡预设注释 2	Y	0	
+0xD023	53283	WB Preset Data Comment 3	白平衡预设注释 3	Y	0	
+0xD024	53284	WB Preset Data Comment 4	白平衡预设注释 4	Y	0	
+0xD026	53286	WB Preset Data Value 1	白平衡预设值 1	Y	0	
+0xD027	53287	WB Preset Data Value 2	白平衡预设值 2	Y	0	
+0xD028	53288	WB Preset Data Value 3	白平衡预设值 3	Y	0	
+0xD029	53289	WB Preset Data Value 4	白平衡预设值 4	Y	0	
+0xD02F	53295	Non-CPU lens data – Maximum aperture	非 CPU 镜头数据 – 最大光圈	Y	0	
+0xD030	53296	Capture Area Crop	裁切区域 (DX/1.25x 等)	Y	4	0=FX(FX 画幅); 2=DX(DX 画幅); 4=1:1; 5=16:9
+0xD032	53298	Color Space	色彩空间	Y	3	0=sRGB; 1=Adobe RGB; 100=BT.2100
+0xD034	53300		（未命名）	?	3	0=50 Hz(50 Hz(防 50Hz 闪烁)); 1=60 Hz(60 Hz(防 60Hz 闪烁)); 255=Auto(自动)
+0xD038	53304	WB Preset Data Comment 5	白平衡预设注释 5	Y	0	
+0xD039	53305	WB Preset Data Comment 6	白平衡预设注释 6	Y	0	
+0xD03A	53306	WB Tune Preset 5	白平衡微调(预设 5)	Y	0	
+0xD03B	53307	WB Tune Preset 6	白平衡微调(预设 6)	Y	0	
+0xD03C	53308	WB Preset Protect 5	白平衡预设保护 5	Y	0	
+0xD03D	53309	WB Preset Protect 6	白平衡预设保护 6	Y	0	
+0xD041	53313	Custom Setting Bank B	自定义设定库 B	Y	0	
+0xD042	53314	Custom Setting Bank C	自定义设定库 C	Y	0	
+0xD043	53315	Custom Setting Bank D	自定义设定库 D	Y	0	
+0xD044	53316	Custom Setting Bank Name	自定义设定库名称	Y	0	
+0xD046	53318	AF Still Lock-On Across	静态 AF 主体记忆(横)	Y	0	
+0xD047	53319	AF Still Lock-On Move	静态 AF 主体记忆(纵)	Y	0	
+0xD048	53320	Dynamic AF on AF-C	AF-C 下动态 AF	Y	3	0=Release(释放); 2=Focus/ Release(对焦/释放); 3=Focus(仅对焦)
+0xD049	53321	Dynamic AF on AF-S	AF-S 下动态 AF	Y	2	0=Release(释放); 3=Focus(仅对焦)
+0xD04F	53327	Focus point wrap-around	对焦点循环移动	Y	2	0=Off(关); 1=On(开)
+0xD053	53331	Enable Copyright	启用版权信息	Y	2	0=Off(关); 1=On(开)
+0xD054	53332	Auto ISO Control	自动 ISO 控制	Y	2	0=Off(关); 1=On(开)
+0xD055	53333	ISO Step	ISO 步长	Y	2	2=1/3 step(1/3 挡); 6=1 step
+0xD056	53334	Exposure EV Step	曝光 EV 步长	Y	3	2=1/3 step (correction 1/3 step)(1/3 挡(补偿 1/3 挡)); 3=1/2 step (correction 1/2 step)(1/2 挡(补偿 1/2 挡)); 6=1 step (correction 1/3 step)(1 挡(补偿 1/3 挡))
+0xD059	53337	Center-Weighted Range	中央重点测光范围	Y	3	0=Small(小); 1=Standard(标准 (ST)); 255=Average(平均)
+0xD05A	53338	Exposure Base Comp Matrix	曝光基准补偿(矩阵)	Y	0	
+0xD05B	53339	Exposure Base Comp Center	曝光基准补偿(中央重点)	Y	0	
+0xD05C	53340	Exposure Base Comp Spot	曝光基准补偿(点测)	Y	0	
+0xD05D	53341	Photo AF-area mode	照片 AF 区域模式	Y	15	2=Dynamic AF (S)(动态 AF(S)); 32784=Single-point AF(单点 AF); 32785=Auto-area AF(自动区域 AF); 32786=3D-Tracking(3D 追踪); 32787=Dynamic AF(M)(动态 AF(M)); 32788=Dynamic AF(L)(动态 AF(L)); 32791=Pinpoint AF(精准点 AF); 32792=Wide-area AF (S)(宽区域 AF(S)); 32793=Wide-area AF (L)(宽区域 AF(L)); 32794=Wide-area AF (L - Person)(宽区域 AF(L-人物)); 32795=Wide-area AF (L - Animal)(宽区域 AF(L-动物)); 32798=Wide-area AF (C1)(宽区域 AF(C1)); 32799=Wide-area AF (C2)(宽区域 AF(C2)); 32800=Auto-area AF (Person)(自动区域 AF(人物)); 32801=Auto-area AF (Animal)(自动区域 AF(动物))
+0xD060	53344	IPTC Preset Select	IPTC 预设选择	Y	14	0=Off(关); 1=Preset No.1(预设 1); 2=Preset No.2(预设 2); 3=Preset No.3(预设 3); 4=Preset No.4(预设 4); 5=Preset No.5(预设 5); 6=Preset No.6(预设 6); 7=Preset No.7(预设 7); 8=Preset No.8(预设 8); 9=Preset No.9(预设 9); 10=Preset No.10(预设 10); 11=Preset No.11(预设 11); 12=Preset No.12(预设 12); 13=Preset No.13(预设 13)
+0xD061	53345	Still Focus Mode	静态对焦模式	Y	4	0=AF-S(AF-S(单次)); 1=AF-C(AF-C(连续)); 4=MF(MF(手动对焦)); 5=AF-A(AF-A(自动))
+0xD068	53352	Continuous Low Speed	低速连拍张数	Y	7	1=1 fps; 2=2 fps; 3=3 fps; 4=4 fps; 5=5 fps; 6=6 fps; 7=7 fps
+0xD069	53353	Burst Max Number	连拍最大张数	Y	0	
+0xD06A	53354	Exposure Delay	曝光延迟	Y	6	0=Off(关); 2=0.2 sec.; 5=0.5 sec.; 10=1 sec.; 20=2 sec.; 30=3 sec.
+0xD06B	53355	Long Exposure NR	长曝光降噪	Y	2	0=Off(关); 1=On(开)
+0xD06C	53356	Numbering Mode	文件编号方式	Y	2	0=Off(关); 1=On(开)
+0xD070	53360	High ISO NR	高 ISO 降噪	Y	4	0=Off(关); 2=Low(低); 3=Normal(标准); 4=High(高)
+0xD072	53362	Artist Text	作者文本	Y	0	
+0xD073	53363	Copyright Text	版权文本	Y	0	
+0xD074	53364	Flash Sync Speed	闪光同步速度	Y	0	
+0xD075	53365	Flash Slow Speed Limit	闪光慢速快门限制	Y	12	65537=1 sec.; 65538=1/2 sec.; 65540=1/4 sec.; 65544=1/8 sec.; 65551=1/15 sec.; 65566=1/30 sec.; 65596=1/60 sec.; 131073=2 sec.; 262145=4 sec.; 524289=8 sec.; 983041=15 sec.; 1966081=30 sec.
+0xD078	53368		（未命名）	?	5	0=AE & flash bracketing(AE+闪光包围曝光); 1=AE bracketing(AE 包围曝光); 2=Flash bracketing(闪光包围曝光); 3=WB bracketing(白平衡包围曝光); 4=ADL bracketing(ADL 包围曝光)
+0xD079	53369	Auto bracketing(mode M)	自动包围曝光(M 模式)	Y	5	0=Flash/speed(闪光/快门); 1=Flash/speed/aperture(闪光/快门/光圈); 2=Flash/aperture(闪光/光圈); 3=Flash(闪光灯); 4=Flash/ISO sensitivity(闪光/ISO)
+0xD07A	53370	Bracketing Order	包围曝光顺序	Y	2	0=[0] -> [-] -> [+](0→负→正); 1=[-] -> [0] -> [+](负→0→正)
+0xD08A	53386	Slot empty release lock	空插槽释放锁定	Y	2	0=Release locked(禁止释放快门); 1=Enable release(允许释放快门)
+0xD08D	53389	Enable AF Area Point	启用 AF 区域点	Y	2	0=All points(全部对焦点); 1=Skip(跳过)
+0xD08F	53391	Image Sensor Cleaning	图像传感器清洁	Y	2	0=Cleaning off(关闭清洁); 2=Clean at shutdown(关机时清洁)
+0xD090	53392	Comment String	注释文本	Y	0	
+0xD091	53393	Enable Comment	启用注释	Y	2	0=Off(关); 1=On(开)
+0xD092	53394	Orientation Sensor Mode	方向传感器模式	Y	2	0=Off(关); 1=On(开)
+0xD093	53395	Non-CPU lens data – Lens number	非 CPU 镜头数据 – 镜头编号	Y	0	
+0xD09F	53407	Face detection on matrix metering	矩阵测光时启用面部检测	Y	2	0=Off(关); 1=On(开)
+0xD0A0	53408	Image size/frame rate	视频尺寸/帧率	Y	0	
+0xD0A2	53410	Microphone sensitivity	麦克风灵敏度	Y	3	0=Auto sensitivity(自动感光度); 1=Manual sensitivity(手动感光度); 2=Microphone off(麦克风关闭)
+0xD0A3	53411	Movie Record Destination	视频录制目标	Y	2	1=Slot 1(插槽 1); 2=Slot 2(插槽 2)
+0xD0A7	53415	Movie Quality	视频画质	Y	0	
+0xD0A8	53416	Microphone sensitivity – Manual sensitivity	麦克风灵敏度 – 手动值	Y	0	
+0xD0AA	53418	Movie Wind Noise Reduction	视频风噪消减	Y	2	0=Off(关); 1=On(开)
+0xD0AC	53420	Frequency response	频率响应	Y	2	0=Wide range(宽范围); 1=Vocal range(人声频段)
+0xD0AD	53421	Movie Auto ISO	视频自动 ISO	Y	2	0=Off(关); 1=On(开)
+0xD0AE	53422	Video ISO sensitivity settings – Maximum sensitivity	视频 ISO 设置 – 最大感光度	Y	0	
+0xD0AF	53423	Movie File Type	视频文件格式	Y	7	2049=H.264 8-bit (MP4)(H.264 8bit(MP4)); 67584=H.265 8-bit (MOV)(H.265 8bit(MOV)); 68096=H.265 10-bit (MOV)(H.265 10bit(MOV)); 134146=N-RAW 12-bit (NEV)(N-RAW 12bit(NEV)); 1051136=ProRes 422 HQ 10-bit (MOV)(ProRes 422 HQ 10bit(MOV)); 1117184=ProRes RAW HQ 12-bit (MOV)(ProRes RAW HQ 12bit(MOV)); 3214339=R3D NE 12-bit (R3D)(R3D NE 12bit(R3D))
+0xD0B4	53428	Base ISO	基础 ISO	Y	0	
+0xD0B5	53429	Actual ISO	实际 ISO	Y	0	
+0xD0B6	53430	RAW Image Size	RAW 图像尺寸	Y	0	
+0xD0B7	53431	Flicker Reduction Setting	闪烁消减设置	Y	2	0=Off(关); 1=On(开)
+0xD0BA	53434	Diffraction Compensation	衍射补偿	Y	2	0=Off(关); 1=On(开)
+0xD0BC	53436	Movie Auto Distortion	视频自动畸变控制	Y	2	0=Off(关); 1=On(开)
+0xD0C0	53440	Enable Bracketing	启用包围曝光	Y	2	0=Off(关); 1=On(开)
+0xD0C1	53441	AE Bracketing Step	AE 包围曝光步长	Y	12	2=0.3; 3=0.5; 4=0.7; 6=1.0; 8=1.3; 9=1.5; 10=1.7; 12=2.0; 14=2.3; 15=2.5; 16=2.7; 18=3.0
+0xD0C2	53442	AE Bracketing Pattern	AE 包围曝光模式	Y	4	1027=3 images (normal, under and over)(3 张(标准/欠曝/过曝)); 1029=5 images (normal, 2 unders and 2 overs)(5 张(标准+2 欠 2 过)); 1031=7 images (normal, 3 unders and 3 overs)(7 张(标准+3 欠 3 过)); 1033=9 images (normal, 4 unders and 4 overs)(9 张(标准+4 欠 4 过))
+0xD0C3	53443	AE Bracketing Count	AE 包围曝光张数	Y	0	
+0xD0C4	53444	WB Bracketing Step	白平衡包围曝光步长	Y	3	1=1 EV; 2=2 EV; 3=3 EV
+0xD0C5	53445	WB Bracketing Pattern	白平衡包围曝光模式	Y	5	0=0 image(0 张图像); 1027=3 images (normal, under and over)(3 张(标准/欠曝/过曝)); 1029=5 images (normal, 2 unders and 2 overs)(5 张(标准+2 欠 2 过)); 1031=7 images (normal, 3 unders and 3 overs)(7 张(标准+3 欠 3 过)); 1033=9 images (normal, 4 unders and 4 overs)(9 张(标准+4 欠 4 过))
+0xD0C6	53446	ADL Bracketing Pattern	ADL 包围曝光模式	Y	7	0=0 shots(0 张); 2=2 shots (Off -> User setting)(2 张(关→用户设定)); 3=3 shots (Off -> Low -> Normal)(3 张(关→低→标准)); 4=4 shots (Off -> Low -> Normal -> High)(4 张(关→低→标准→高)); 5=5 shots (Off -> Low -> Normal -> High -> Extra high)(5 张(关→低→标准→高→超高)); 261=5 shots (Off -> Low -> Normal -> High -> Extra high1)(5 张(关→低→标准→高→超高1)); 517=5 shots (Low -> Normal -> High -> Extra high1 -> Extra high2)(5 张(低→标准→高→超高1→超高2))
+0xD0C7	53447	ADL Bracketing Step	ADL 包围曝光步长	Y	7	2=Low(低); 3=Normal(标准); 4=High(高); 5=Extra high(超高); 261=Extra high 1(超高 1); 517=Extra high 2(超高 2); 65535=Auto(自动)
+0xD0CD	53453	Save Focus Position	保存对焦位置	Y	2	0=Off(关); 1=On(开)
+0xD0E0	53472	Lens ID	镜头 ID	Y	0	
+0xD0E1	53473	Lens Sort	镜头分类	Y	0	
+0xD0E2	53474	Lens Type F	镜头类型(F 卡口)	Y	0	
+0xD0E3	53475	Lens Focal Min	镜头最短焦距	Y	0	
+0xD0E4	53476	Lens Focal Max	镜头最长焦距	Y	0	
+0xD0E5	53477	Lens Aperture Min	镜头最小光圈	Y	0	
+0xD0E6	53478	Lens Aperture Max	镜头最大光圈	Y	0	
+0xD0E7	53479	Lens Type ML	镜头类型(Z 卡口)	Y	0	
+0xD0F6	53494	Still Capture Mode Quick	快速释放模式	Y	0	
+0xD0F7	53495	Vignette Control	暗角控制	Y	4	0=Off(关); 2=Low(低); 3=Normal(标准); 4=High(高)
+0xD0F8	53496	Auto Distortion	自动畸变控制	Y	2	0=Off(关); 1=On(开)
+0xD0FC	53500	User Mode	用户模式	Y	5	19=P(P(程序)); 20=S(S(快门优先)); 21=A(A(光圈优先)); 22=M(M(手动)); 23=Auto(自动)
+0xD100	53504	Shutter Speed	快门速度	Y	0	
+0xD102	53506	Warning Status	警告状态	Y	0	
+0xD104	53508	AF Lock Status	AF 锁定状态	Y	2	0=Lock released(锁定解除); 1=Locked(已锁定)
+0xD105	53509	AE Lock Status	AE 锁定状态	Y	2	0=Lock released(锁定解除); 1=Locked(已锁定)
+0xD106	53510	FV Lock Status	FV 锁定状态	Y	2	0=Lock released(锁定解除); 1=Locked(已锁定)
+0xD109	53513	Flexible Program	柔性程序	Y	0	
+0xD10C	53516		（未命名）	?	3	0=Card(存储卡); 1=SDRAM(内存缓冲); 2=Card and SDRAM(卡+内存缓冲)
+0xD112	53522	TV Lock Setting	快门锁定设置(TV)	Y	2	0=Off(关); 1=On(开)
+0xD113	53523	AV Lock Setting	光圈锁定设置	Y	2	0=Off(关); 1=On(开)
+0xD118	53528	Exposure comp. for flash	闪光曝光补偿	Y	2	0=Entire frame(整个画面); 1=Background only(仅背景)
+0xD119	53529	Secondary slot function – JPEG+JPEG division recording	副插槽功能 – JPEG+JPEG 分录	Y	0	
+0xD121	53537	External Speedlight Status	外置闪光灯状态	Y	0	
+0xD122	53538	External Speedlight Source	外置闪光灯光源	Y	0	
+0xD124	53540	Flash Compensation	闪光补偿	Y	0	
+0xD125	53541	New External Speedlight Mode	新型外置闪光灯模式	Y	0	
+0xD126	53542	Internal Flash Compensation	内置闪光灯补偿	Y	0	
+0xD12D	53549	External Speedlight Multi Flash Mode	外置闪光灯多次闪光模式	Y	0	
+0xD12E	53550	Connection Path	连接路径	Y	0	
+0xD12F	53551	AWB Lock Status	自动白平衡锁定状态	Y	2	0=Lock released(锁定解除); 1=Locked(已锁定)
+0xD130	53552	HDR Mode	HDR 模式	Y	3	0=Off(关); 1=On (single photo)(开(单张)); 257=On (Continuous)(开(连续))
+0xD132	53554	HDR Strength	HDR 强度	Y	5	2=Low(低); 3=Normal(标准); 4=High(高); 5=Extra high(超高); 65535=Auto(自动)
+0xD133	53555	HDR Save Individual Images	HDR 保存单张图像	Y	2	0=Off(关); 1=On(开)
+0xD138	53560	Vibration Reduction	减震(VR)	Y	3	0=Off(关); 1=Normal(标准); 2=Sports(运动)
+0xD141	53569	WB Auto Type	白平衡自动类型	Y	3	0=Keep overall atmosphere(保留整体氛围); 1=Keep warm lighting colors(保留暖光色调); 2=Keep white(保持白色)
+0xD148	53576	Slot2 Function	插槽 2 功能	Y	4	0=Overflow(溢出切换); 1=Backup(备份); 2=RAW primary - JPEG secondary(RAW 主 - JPEG 副); 4=JPEG primary - JPEG secondary(JPEG 主 - JPEG 副)
+0xD14E	53582	Active D-Lighting	动态 D-Lighting	Y	7	0=Off(关); 2=Low(低); 3=Normal(标准); 4=High(高); 261=Extra high 1(超高 1); 517=Extra high 2(超高 2); 65535=Auto(自动)
+0xD14F	53583	WB Fluorescent Type	白平衡荧光灯类型	Y	3	3=White fluorescent lamp(白色荧光灯); 4=Day white fluorescent lamp(昼白色荧光灯); 5=Daylight fluorescent lamp(日光色荧光灯)
+0xD150	53584	WB Tune Color Temp Fine	白平衡微调(色温细调)	Y	0	
+0xD152	53586	WB Tune Preset 1	白平衡微调(预设 1)	Y	0	
+0xD153	53587	WB Tune Preset 2	白平衡微调(预设 2)	Y	0	
+0xD154	53588	WB Tune Preset 3	白平衡微调(预设 3)	Y	0	
+0xD155	53589	WB Tune Preset 4	白平衡微调(预设 4)	Y	0	
+0xD156	53590	Primary Slot	主插槽	Y	2	1=Slot 1(插槽 1); 2=Slot 2(插槽 2)
+0xD158	53592	WB Preset Protect 1	白平衡预设保护 1	Y	0	
+0xD159	53593	WB Preset Protect 2	白平衡预设保护 2	Y	0	
+0xD15A	53594	WB Preset Protect 3	白平衡预设保护 3	Y	0	
+0xD15B	53595	Active Folder	当前文件夹	Y	0	
+0xD15C	53596	WB Preset Protect 4	白平衡预设保护 4	Y	0	
+0xD15E	53598	WB Tune Natural	白平衡微调(自然光)	Y	0	
+0xD164	53604	Auto ISO – Minimum Shutter Speed	自动 ISO – 最慢快门速度	Y	0	
+0xD16A	53610	Auto ISO Sensitivity	自动 ISO 感光度	Y	2	0=On(开); 1=Off(关)
+0xD16E	53614	Extended Shutter Speeds Manual	扩展快门速度(手动)	Y	2	0=Off(关); 1=On(开)
+0xD17A	53626	Low Light AF	低光照 AF	Y	0	
+0xD17B	53627	Apply settings to live view	将设置应用到取景画面	Y	2	0=Priority to shooting settings(拍摄设置优先); 1=Ease of viewing(易视性)
+0xD17C	53628	Movie AF Speed	视频 AF 速度	Y	0	
+0xD17D	53629	Movie AF Speed When To Apply	视频 AF 速度应用时机	Y	2	0=Always(始终); 1=Only while recording(仅录制时)
+0xD17E	53630	Movie AF Tracking Sensitivity	视频 AF 追踪灵敏度	Y	0	
+0xD180	53632	Flush Burst Prioritize	清空连拍优先	Y	2	0=Speed priority(速度优先); 1=Dimming accuracy priority(调光精度优先)
+0xD183	53635	Auto ISO – Maximum Sensitivity	自动 ISO – 最大感光度	Y	0	
+0xD197	53655	Movie-Assign custom button-Shutter button	视频-自定义按键指定-快门键	Y	0	
+0xD199	53657	Auto ISO – Maximum Sensitivity with Flash	自动 ISO – 闪光时最大感光度	Y	0	
+0xD19D	53661	Rec Lamp Brightness Movie	录制指示灯亮度(视频)	Y	0	
+0xD19E	53662	Rec Lamp Brightness Timelapse	录制指示灯亮度(延时)	Y	0	
+0xD1A4	53668	Live View Prohibition Condition	取景禁止条件	Y	0	
+0xD1A6	53670	Photo / Video Selector	照片/视频选择器	Y	2	0=Photo mode(照片模式); 1=Video mode(视频模式)
+0xD1A9	53673	Movie Aperture	视频光圈	Y	0	
+0xD1AA	53674	ISO sensitivity (mode M)	ISO 感光度(M 模式)	Y	0	
+0xD1AB	53675	Movie Exposure Compensation	视频曝光补偿	Y	0	
+0xD1AC	53676	Live View Image Size	取景图像尺寸	Y	3	1=QVGA; 2=VGA; 3=XGA
+0xD1AD	53677	Silent shooting	静音拍摄	Y	2	0=Off(关); 1=On(开)
+0xD1AF	53679	Exposure metering mode(video)	测光模式(视频)	Y	3	2=Center-weighted metering(中央重点测光); 3=Matrix metering(矩阵测光); 32784=Highlight-weighted metering(高亮重点测光)
+0xD1B0	53680	Exposure Display Status	曝光显示状态	Y	0	
+0xD1B1	53681	Exposure Indicate Status	曝光指示状态	Y	0	
+0xD1B2	53682	Info Display Error Status	信息显示错误状态	Y	0	
+0xD1B3	53683	Exposure Indicate Lightup	曝光指示点亮	Y	0	
+0xD1B4	53684	Continuous Shooting Count	连拍数量	Y	0	
+0xD1B7	53687	Live View Temperature Status	取景温度状态	Y	5	0=Normal(标准); 1=Medium low(中低); 2=Medium high(中高); 3=High(高); 4=Countdown(倒计时)
+0xD1B8	53688	Camera Live View Status	相机取景状态	Y	0	
+0xD1B9	53689	Detection Peaking	检测峰值显示	Y	4	0=Off(关); 1=Low(低); 2=Normal(标准); 3=High(高)
+0xD1BA	53690	Monitor Off Status	监视器关闭状态	Y	0	
+0xD1BB	53691	Live View Image Status	取景图像状态	Y	0	
+0xD1BC	53692	Live View Image Compression	取景图像压缩	Y	6	0=Basic - Size priority(BASIC - 尺寸优先); 1=Basic - Quality priority(BASIC - 画质优先); 2=Normal - Size priority(NORMAL - 尺寸优先); 3=Normal - Quality priority(NORMAL - 画质优先); 4=Fine - Size priority(FINE - 尺寸优先); 5=Fine - Quality priority(FINE - 画质优先)
+0xD1BD	53693	Live View Zoom Area	取景放大区域	Y	0	
+0xD1C5	53701	Auto Flash ISO Sensitivity Control	自动闪光 ISO 感光度控制	Y	2	0=Subject and background(主体+背景); 1=Subject only(仅主体)
+0xD1DE	53726	External Recording Control	外部录制控制	Y	2	0=Off(关); 1=On(开)
+0xD1DF	53727	Highlight Brightness	高光亮度	Y	0	
+0xD1ED	53741	SB Integration Flash Ready	SB 闪光灯就绪状态	Y	0	
+0xD1F1	53745	Exposure Remaining	剩余可拍张数	Y	0	
+0xD1F2	53746	Active Slot	当前插槽	Y	4	0=Card not inserted(未插入存储卡); 1=Slot 1(插槽 1); 2=Slot 2(插槽 2); 3=Slot 1 & slot 2(插槽 1 和 2)
+0xD1F4	53748	ISO Auto Shutter Time Correction Value	自动 ISO 快门时间修正值	Y	0	
+0xD1F8	53752	Movie AF-area mode	视频 AF 区域模式	Y	7	32784=Single-point AF(单点 AF); 32785=Auto-area AF(自动区域 AF); 32792=Wide-area AF (S)(宽区域 AF(S)); 32793=Wide-area AF (L)(宽区域 AF(L)); 32798=Wide-area AF (C1)(宽区域 AF(C1)); 32799=Wide-area AF (C2)(宽区域 AF(C2)); 32819=Target tracking AF(目标追踪 AF)
+0xD1F9	53753	Movie Vibration Reduction	视频减震	Y	4	0=Off(关); 1=Normal(标准); 2=Sports(运动); 100=Same as photo settings(与照片设置相同)
+0xD1FA	53754	Movie Focus Mode	视频对焦模式	Y	4	0=AF-S(AF-S(单次)); 1=AF-C(AF-C(连续)); 2=AF-F(AF-F(全时)); 4=MF(MF(手动对焦))
+0xD1FB	53755	Record Time Codes	录制时码	Y	3	0=Off(关); 1=On(开); 2=On (with HDMI external output)(开(HDMI 外部输出))
+0xD1FC	53756	Count Up Method	计时方式	Y	2	0=Rec Run(录制运行); 1=Free Run(自由运行)
+0xD1FD	53757	Time Code Origin	时码起点	Y	0	
+0xD1FE	53758	Drop Frame	丢帧方式(时码)	Y	2	0=Off(关); 1=On(开)
+0xD200	53760		（未命名）	?	31	1=Standard(标准 (ST)); 2=Neutral(中性 (NT)); 3=Vivid(鲜艳 (VI)); 4=Monochrome(单色); 5=Portrait(人像); 6=Landscape(风景); 7=Flat(平面 (FL)); 8=Auto(自动); 9=Flat Monochrome(平面单色); 10=Deep Tone Monochrome(深色调单色); 11=Rich Tone Portrait(丰富色调人像); 101=Dream(梦境); 102=Morning(清晨); 103=Pop(流行); 104=Sunday(周日); 105=Somber(黯淡); 106=Drama(戏剧); 107=Silence(静音); 108=Bleach(漂白); 109=Melancholic(忧郁); 110=Pure(纯净); 111=Denim(丹宁); 112=Toy(玩具); 113=Sepia(棕褐); 114=Blue(蓝); 115=Warm(暖); 116=Pink(粉); 117=Charcoal(炭黑); 118=Graphite(石墨); 119=Binary(二进制); 120=Carbon(碳)
+0xD20D	53773	Electronic Front Curtain Shutter	电子前帘快门	Y	0	
+0xD20E	53774	Movie Reset Shooting Menu	视频重置拍摄菜单	Y	0	
+0xD20F	53775	Movie Capture Area Crop	视频裁切区域	Y	2	0=FX(FX 画幅); 2=DX(DX 画幅)
+0xD211	53777	Movie WB Auto Type	视频白平衡自动类型	Y	3	0=Keep overall atmosphere(保留整体氛围); 1=Keep warm lighting colors(保留暖光色调); 2=Keep white(保持白色)
+0xD212	53778	Movie WB Tune Auto	视频白平衡微调(自动)	Y	0	
+0xD213	53779	Movie WB Tune Incandescent	视频白平衡微调(白炽灯)	Y	0	
+0xD214	53780	Movie WB Fluorescent Type	视频白平衡荧光灯类型	Y	3	3=White fluorescent lamp(白色荧光灯); 4=Day white fluorescent lamp(昼白色荧光灯); 5=Daylight fluorescent lamp(日光色荧光灯)
+0xD215	53781	Movie WB Tune Fluorescent	视频白平衡微调(荧光灯)	Y	0	
+0xD216	53782	Movie WB Tune Sunny	视频白平衡微调(晴天)	Y	0	
+0xD217	53783	Movie WB Tune Cloudy	视频白平衡微调(阴天)	Y	0	
+0xD218	53784	Movie WB Tune Shade	视频白平衡微调(阴影)	Y	0	
+0xD21A	53786	Movie WB Color Temp	视频白平衡色温	Y	0	
+0xD21B	53787	Movie WB Tune Color Temp	视频白平衡微调(色温)	Y	0	
+0xD21C	53788	Movie WB Preset Data No	视频白平衡预设编号	Y	6	1=d-1(库 d-1); 2=d-2(库 d-2); 3=d-3(库 d-3); 4=d-4(库 d-4); 5=d-5(库 d-5); 6=d-6(库 d-6)
+0xD21D	53789	Movie WB Preset Data Comment 1	视频白平衡预设注释 1	Y	0	
+0xD21E	53790	Movie WB Preset Data Comment 2	视频白平衡预设注释 2	Y	0	
+0xD21F	53791	Movie WB Preset Data Comment 3	视频白平衡预设注释 3	Y	0	
+0xD220	53792	Movie WB Preset Data Comment 4	视频白平衡预设注释 4	Y	0	
+0xD221	53793	Movie WB Preset Data Comment 5	视频白平衡预设注释 5	Y	0	
+0xD222	53794	Movie WB Preset Data Comment 6	视频白平衡预设注释 6	Y	0	
+0xD223	53795	Movie WB Preset Data Value 1	视频白平衡预设值 1	Y	0	
+0xD224	53796	Movie WB Preset Data Value 2	视频白平衡预设值 2	Y	0	
+0xD225	53797	Movie WB Preset Data Value 3	视频白平衡预设值 3	Y	0	
+0xD226	53798	Movie WB Preset Data Value 4	视频白平衡预设值 4	Y	0	
+0xD227	53799	Movie WB Preset Data Value 5	视频白平衡预设值 5	Y	0	
+0xD228	53800	Movie WB Preset Data Value 6	视频白平衡预设值 6	Y	0	
+0xD229	53801	Movie WB Tune Preset 1	视频白平衡微调(预设 1)	Y	0	
+0xD22A	53802	Movie WB Tune Preset 2	视频白平衡微调(预设 2)	Y	0	
+0xD22B	53803	Movie WB Tune Preset 3	视频白平衡微调(预设 3)	Y	0	
+0xD22C	53804	Movie WB Tune Preset 4	视频白平衡微调(预设 4)	Y	0	
+0xD22D	53805	Movie WB Tune Preset 5	视频白平衡微调(预设 5)	Y	0	
+0xD22E	53806	Movie WB Tune Preset 6	视频白平衡微调(预设 6)	Y	0	
+0xD22F	53807	Movie WB Preset Protect 1	视频白平衡预设保护 1	Y	2	0=Off(关); 1=On(开)
+0xD230	53808	Movie WB Preset Protect 2	视频白平衡预设保护 2	Y	2	0=Off(关); 1=On(开)
+0xD231	53809	Movie WB Preset Protect 3	视频白平衡预设保护 3	Y	2	0=Off(关); 1=On(开)
+0xD232	53810	Movie WB Preset Protect 4	视频白平衡预设保护 4	Y	2	0=Off(关); 1=On(开)
+0xD233	53811	Movie WB Preset Protect 5	视频白平衡预设保护 5	Y	2	0=Off(关); 1=On(开)
+0xD234	53812	Movie WB Preset Protect 6	视频白平衡预设保护 6	Y	2	0=Off(关); 1=On(开)
+0xD236	53814	Movie Noise Reduction Hi ISO	视频高 ISO 降噪	Y	4	0=Off(关); 2=Low(低); 3=Normal(标准); 4=High(高)
+0xD237	53815	Movie Active Picture Control	视频优化校准(启用)	Y	32	1=Standard(标准 (ST)); 2=Neutral(中性 (NT)); 3=Vivid(鲜艳 (VI)); 4=Monochrome(单色); 5=Portrait(人像); 6=Landscape(风景); 7=Flat(平面 (FL)); 8=Auto(自动); 9=Flat Monochrome(平面单色); 10=Deep Tone Monochrome(深色调单色); 11=Rich Tone Portrait(丰富色调人像); 100=Same as photo settings(与照片设置相同); 101=Dream(梦境); 102=Morning(清晨); 103=Pop(流行); 104=Sunday(周日); 105=Somber(黯淡); 106=Drama(戏剧); 107=Silence(静音); 108=Bleach(漂白); 109=Melancholic(忧郁); 110=Pure(纯净); 111=Denim(丹宁); 112=Toy(玩具); 113=Sepia(棕褐); 114=Blue(蓝); 115=Warm(暖); 116=Pink(粉); 117=Charcoal(炭黑); 118=Graphite(石墨); 119=Binary(二进制); 120=Carbon(碳)
+0xD239	53817	Exposure Base Comp Highlight	曝光基准补偿(高亮)	Y	0	
+0xD23A	53818	Movie White Balance	视频白平衡	Y	11	2=Auto(自动); 4=Sunny(晴天); 5=Fluorescent(荧光灯); 6=Incandescent(白炽灯); 7=Flash(闪光灯); 32784=Cloudy(阴天); 32785=Shade(阴影); 32786=Choose color temperature(选择色温); 32787=Preset manual(预设手动); 32789=Same as photo settings(与照片设置相同); 32790=Natural light auto(自然光自动)
+0xD23B	53819	Movie Active D-Lighting	视频动态 D-Lighting	Y	5	0=Off(关); 2=Low(低); 3=Normal(标准); 4=High(高); 5=Extra high(超高)
+0xD23C	53820	Movie WB Tune Natural	视频白平衡微调(自然光)	Y	0	
+0xD23D	53821	Movie Attenuator	视频衰减器	Y	2	0=Off(关); 1=On(开)
+0xD23E	53822	Movie Vignette Control	视频暗角控制	Y	4	0=Off(关); 2=Low(低); 3=Normal(标准); 4=High(高)
+0xD23F	53823	Movie Diffraction Compensation	视频衍射补偿	Y	2	0=Off(关); 1=On(开)
+0xD303	54019	Use Device Stage Flag	使用设备阶段标志	Y	0	
+0xD314	54036	Electronic VR	电子减震 (E-VR)	Y	18	0=Off(关); 1=On(开); 2=High sensitivity(高感光度); 3=Rear(后帘); 4=Stereo(binaural)(立体声(双耳)); 5=5 sec.; 6=Airplanes(飞机); 7=Flat(平面 (FL)); 8=8 shots(8 张); 10=10 sec.; 16=16 shots(16 张); 20=2.0 sec.; 30=3.0 sec.; 32=32 shots(32 张); 100=Same as photo settings(与照片设置相同); 255=Whole area(整个区域); 257=On (extend)(开(扩展)); 513=On (synch)(开(同步))
+0xD406	54278	Session Initiator Version Info	会话发起者版本信息	Y	0	
+0x1D000	118784	Video file type - ProRes 422 HQ 10-bit(MOV) tone mode	视频格式 ProRes 422 HQ 10bit(MOV) 色调模式	Y	0	
+0x1D001	118785	Video file type - H.265 10-bit (MOV) tone mode	视频格式 H.265 10bit(MOV) 色调模式	Y	0	
+0x1D002	118786	Special Shooting Mode	特殊拍摄模式	Y	0	
+0x1D004	118788	Movie Orientation Sensor Mode	视频方向传感器模式	Y	0	
+0x1D005	118789	AF Subject Detection	AF 主体检测	Y	0	
+0x1D006	118790	Movie AF Subject Detection	视频 AF 主体检测	Y	0	
+0x1D007	118791	View Mode Ease of Viewing	查看模式 易视性	Y	0	
+0x1D008	118792	View Mode White Balance	查看模式 白平衡	Y	0	
+0x1D009	118793	View Mode WB Color Temp	查看模式 白平衡色温	Y	0	
+0x1D00A	118794	View Mode WB Tune Color Temp	查看模式 白平衡微调色温	Y	0	
+0x1D00B	118795	View Mode Picture Control	查看模式 优化校准	Y	0	
+0x1D00C	118796	View Mode Brightness Shadow	查看模式 亮部/暗部	Y	0	
+0x1D00E	118798	Starlight View	星光视野	Y	0	
+0x1D00F	118799	Movie TV Lock Setting	视频快门锁定设置(TV)	Y	0	
+0x1D010	118800	Movie AV Lock Setting	视频光圈锁定设置	Y	0	
+0x1D011	118801	Silent Mode	静音模式	Y	0	
+0x1D012	118802	Shutter Sound Effect	快门音效	Y	0	
+0x1D014	118804	AF When Subject Not Detected	未检测到主体时的 AF 行为	Y	0	
+0x1D015	118805	Focus Point Lock	对焦点锁定	Y	0	
+0x1D016	118806	Movie Focus Point Lock	视频对焦点锁定	Y	0	
+0x1D017	118807	Skin Softening	柔肤	Y	0	
+0x1D018	118808	Movie Skin Softening	视频柔肤	Y	0	
+0x1D019	118809	Portrait Impression Balance	人像印象平衡	Y	0	
+0x1D01A	118810	Movie Portrait Impression Balance	视频人像印象平衡	Y	0	
+0x1D01B	118811	Movie Extended Shutter Speeds Manual	视频扩展快门速度(手动)	Y	0	
+0x1D01C	118812	Tone Mode	色调模式	Y	0	
+0x1D01D	118813	Picture Control (HLG)	优化校准(HLG)	Y	0	
+0x1D01E	118814	Extended Over Sampling	扩展过采样	Y	0	
+0x1D01F	118815	Movie Extended ISO Step Manual	视频扩展 ISO 步长(手动)	Y	0	
+0x1D025	118821	Pre-Capture Pre-Release Burst	预捕获(释放前连拍)	Y	0	
+0x1D026	118822	Pre-Capture Post-Release Burst	预捕获(释放后连拍)	Y	0	
+0x1D028	118824	Video file type – N-RAW 12-bit (NEV) tone mode	视频格式 N-RAW 12bit(NEV) 色调模式	Y	0	
+0x1D029	118825	Video file type - ProRes RAW HQ 12-bit(MOV) tone mode	视频格式 ProRes RAW HQ 12bit(MOV) 色调模式	Y	0	
+0x1D02A	118826	Movie Quality N-RAW	视频画质(N-RAW)	Y	0	
+0x1D031	118833	High Frequency Flicker Reduction	高频闪烁消减	Y	0	
+0x1D032	118834	Movie High Frequency Flicker Reduction	视频高频闪烁消减	Y	0	
+0x1D033	118835	Hi-Res Zoom	高分辨率变焦	Y	0	
+0x1D036	118838	View Mode Show Effects Of Settings	查看模式 显示设置效果	Y	0	
+0x1D03B	118843	MF Subject Detection Area	MF 主体检测区域	Y	0	
+0x1D03C	118844	Link VR to Focus Point	减震关联对焦点	Y	0	
+0x1D03D	118845	Shutter Speed(high frequency flicker reduction)	快门速度(高频闪烁消减)	Y	0	
+0x1D03F	118847	Movie MF Subject Detection Area	视频 MF 主体检测区域	Y	0	
+0x1D041	118849	Enable DX Image Size	启用 DX 画幅尺寸	Y	0	
+0x1D042	118850	Image Size DX	图像尺寸 DX	Y	0	
+0x1D043	118851	Movie Digital Flicker Reduction	视频数字闪烁消减	Y	0	
+0x1D045	118853	Pixel Shift Shooting	像素位移拍摄	Y	0	
+0x1D046	118854	Wide Area AF C1	宽区域 AF C1	Y	0	
+0x1D047	118855	Wide Area AF C2	宽区域 AF C2	Y	0	
+0x1D048	118856	Movie Wide Area AF C1	视频宽区域 AF C1	Y	0	
+0x1D049	118857	Movie Wide Area AF C2	视频宽区域 AF C2	Y	0	
+0x1D04A	118858	Non-CPU lens data – Focal length (mm)	非 CPU 镜头数据 – 焦距(mm)	Y	0	
+0x1D04B	118859	Non-CPU lens data – Maximum aperture	非 CPU 镜头数据 – 最大光圈	Y	0	
+0x1D04C	118860	Non-CPU lens data – Lens Name	非 CPU 镜头数据 – 镜头名称	Y	0	
+0x1D04D	118861	Audio Input Selection	音频输入选择	Y	0	
+0x1D04E	118862	Pixel Shift Shooting Number Of Shots	像素位移拍摄张数	Y	0	
+0x1D04F	118863	Pixel Shift Shooting Delay	像素位移拍摄延迟	Y	0	
+0x1D050	118864	Pixel Shift Shooting Interval	像素位移拍摄间隔	Y	0	
+0x1D051	118865	Pixel Shift Shooting Status	像素位移拍摄状态	Y	0	
+0x1D05F	118879	Product Preview Mode	产品预览模式	Y	0	
+0x1D060	118880	Video Self Timer	视频自拍定时	Y	0	
+0x1D062	118882	Dehaze Mode	去雾模式	Y	0	
+0x1D063	118883	Dehaze Strength	去雾强度	Y	0	
+0x1D064	118884	Movie Breathing Compensation	视频呼吸效应补偿	Y	0	
+0x1D065	118885	Movie 32-bit Float Audio Recording	视频 32bit 浮点录音	Y	0	
+0x1D067	118887	Movie OZO Audio Control	视频 OZO 音频控制	Y	0	
+0x1D068	118888	Movie Audio Directivity	视频音频指向性	Y	0	
+0x1D069	118889	Movie Self Portrait Mode Oriented	视频自拍模式方向	Y	0	
+0x1D070	118896	Movie Audio Input Sensitivity	视频音频输入灵敏度	Y	0	
+0x1D071	118897	Movie Power Hi-Res Zoom Collab	视频高分辨率变焦协同	Y	0	
+0x1D072	118898	REC Start End Sound	录制起止提示音	Y	0	
+0x1D073	118899	Power Zoom Position	电动变焦位置	Y	0	
+0x1D074	118900	Movie Shutter Mode	视频快门模式	Y	0	
+0x1D075	118901	Movie Shutter Angle	视频快门角度	Y	0	
+0x1D09D	118941	Movie Base ISO Sensitivity	视频基础 ISO 感光度	Y	0	
+0x1D09E	118942	ISO sensitivity	ISO 感光度	Y	0	
+0x1D0A1	118945	Focus Display AFC	对焦显示 AFC	Y	0	

@@ -1,0 +1,513 @@
+﻿prop_id_hex,prop_name,value_dec,value_hex,label
+0x5004,Image Quality,0,0x0,JPEG/HEIF (BASIC)
+0x5004,Image Quality,1,0x1,JPEG/HEIF (BASIC★)
+0x5004,Image Quality,2,0x2,JPEG/HEIF (NORMAL)
+0x5004,Image Quality,3,0x3,JPEG/HEIF (NORMAL★)
+0x5004,Image Quality,4,0x4,JPEG/HEIF (FINE)
+0x5004,Image Quality,5,0x5,JPEG/HEIF (FINE★)
+0x5004,Image Quality,7,0x7,RAW
+0x5004,Image Quality,8,0x8,RAW+JPEG/HEIF (BASIC)
+0x5004,Image Quality,9,0x9,RAW+JPEG/HEIF (BASIC★)
+0x5004,Image Quality,10,0xA,RAW+JPEG/HEIF (NORMAL)
+0x5004,Image Quality,11,0xB,RAW+JPEG/HEIF (NORMAL★)
+0x5004,Image Quality,12,0xC,RAW+JPEG/HEIF (FINE)
+0x5004,Image Quality,13,0xD,RAW+JPEG/HEIF (FINE★)
+0x5005,White Balance,2,0x2,Auto
+0x5005,White Balance,4,0x4,Sunny
+0x5005,White Balance,5,0x5,Fluorescent
+0x5005,White Balance,6,0x6,Incandescent
+0x5005,White Balance,7,0x7,Flash
+0x5005,White Balance,32784,0x8010,Cloudy
+0x5005,White Balance,32785,0x8011,Shade
+0x5005,White Balance,32786,0x8012,Choose color temperature
+0x5005,White Balance,32787,0x8013,Preset manual
+0x5005,White Balance,32790,0x8016,Natural light auto
+0x500A,Focus Mode,1,0x1,Manual focus (MF)
+0x500A,Focus Mode,32784,0x8010,Single AF(AF-S)
+0x500A,Focus Mode,32785,0x8011,Continuous AF(AF-C)
+0x500A,Focus Mode,32786,0x8012,AF mode auto-switch(AF-A)
+0x500A,Focus Mode,32787,0x8013,Full time AF(AF-F)
+0x500B,Metering Mode,2,0x2,Center-weighted metering
+0x500B,Metering Mode,3,0x3,Matrix metering
+0x500B,Metering Mode,4,0x4,Spot metering
+0x500B,Metering Mode,32784,0x8010,Highlight-weighted metering
+0x500C,Flash Mode,2,0x2,Flash off
+0x500C,Flash Mode,4,0x4,Eye reduction flash
+0x500C,Flash Mode,32784,0x8010,Normal flash
+0x500C,Flash Mode,32785,0x8011,Normal flash + slow shutter
+0x500C,Flash Mode,32786,0x8012,Rear curtain flash
+0x500C,Flash Mode,32787,0x8013,Eye reduction + slow shutter
+0x500E,Shooting Mode,1,0x1,[M] Manual
+0x500E,Shooting Mode,2,0x2,[P] Program auto
+0x500E,Shooting Mode,3,0x3,[A] Aperture priority auto
+0x500E,Shooting Mode,4,0x4,[S] Shutter priority auto
+0x500E,Shooting Mode,32784,0x8010,[AutoMode] AUTO
+0x500E,Shooting Mode,32792,0x8018,[Scene Mode] SCENE
+0x500E,Shooting Mode,32848,0x8050,[UserMode] U1
+0x500E,Shooting Mode,32849,0x8051,[UserMode] U2
+0x500E,Shooting Mode,32850,0x8052,[UserMode] U3
+0x500E,Shooting Mode,32851,0x8053,[UserMode] U4
+0x5013,Release Mode,1,0x1,Single-frame shooting
+0x5013,Release Mode,2,0x2,Continuous high-speed shooting
+0x5013,Release Mode,32784,0x8010,Continuous low-speed shooting
+0x5013,Release Mode,32785,0x8011,Self-timer
+0x5013,Release Mode,32793,0x8019,Continuous high-speed shooting (Extended)
+0x5013,Release Mode,33024,0x8100,Quick setting position
+0x5013,Release Mode,33039,0x810F,High-speed frame capture (C15)
+0x5013,Release Mode,33054,0x811E,High-speed frame capture (C30)
+0x5013,Release Mode,33084,0x813C,High-speed frame capture (C60)
+0x5013,Release Mode,33144,0x8178,High-speed frame capture (C120)
+0xD016,RAW Compression Type,0,0x0,Lossless compressed
+0xD016,RAW Compression Type,3,0x3,High efficiency★
+0xD016,RAW Compression Type,4,0x4,High efficiency
+0xD01F,WB Preset Data No,1,0x1,d-1
+0xD01F,WB Preset Data No,2,0x2,d-2
+0xD01F,WB Preset Data No,3,0x3,d-3
+0xD01F,WB Preset Data No,4,0x4,d-4
+0xD01F,WB Preset Data No,5,0x5,d-5
+0xD01F,WB Preset Data No,6,0x6,d-6
+0xD030,Capture Area Crop,0,0x0,FX
+0xD030,Capture Area Crop,2,0x2,DX
+0xD030,Capture Area Crop,4,0x4,1:1
+0xD030,Capture Area Crop,5,0x5,16:9
+0xD032,Color Space,0,0x0,sRGB
+0xD032,Color Space,1,0x1,Adobe RGB
+0xD032,Color Space,100,0x64,BT.2100
+0xD034,,0,0x0,50 Hz
+0xD034,,1,0x1,60 Hz
+0xD034,,255,0xFF,Auto
+0xD048,Dynamic AF on AF-C,0,0x0,Release
+0xD048,Dynamic AF on AF-C,2,0x2,Focus/ Release
+0xD048,Dynamic AF on AF-C,3,0x3,Focus
+0xD049,Dynamic AF on AF-S,0,0x0,Release
+0xD049,Dynamic AF on AF-S,3,0x3,Focus
+0xD04F,Focus point wrap-around,0,0x0,Off
+0xD04F,Focus point wrap-around,1,0x1,On
+0xD053,Enable Copyright,0,0x0,Off
+0xD053,Enable Copyright,1,0x1,On
+0xD054,Auto ISO Control,0,0x0,Off
+0xD054,Auto ISO Control,1,0x1,On
+0xD055,ISO Step,2,0x2,1/3 step
+0xD055,ISO Step,6,0x6,1 step
+0xD056,Exposure EV Step,2,0x2,1/3 step (correction 1/3 step)
+0xD056,Exposure EV Step,3,0x3,1/2 step (correction 1/2 step)
+0xD056,Exposure EV Step,6,0x6,1 step (correction 1/3 step)
+0xD059,Center-Weighted Range,0,0x0,Small
+0xD059,Center-Weighted Range,1,0x1,Standard
+0xD059,Center-Weighted Range,255,0xFF,Average
+0xD05D,Photo AF-area mode,2,0x2,Dynamic AF (S)
+0xD05D,Photo AF-area mode,32784,0x8010,Single-point AF
+0xD05D,Photo AF-area mode,32785,0x8011,Auto-area AF
+0xD05D,Photo AF-area mode,32786,0x8012,3D-Tracking
+0xD05D,Photo AF-area mode,32787,0x8013,Dynamic AF(M)
+0xD05D,Photo AF-area mode,32788,0x8014,Dynamic AF(L)
+0xD05D,Photo AF-area mode,32791,0x8017,Pinpoint AF
+0xD05D,Photo AF-area mode,32792,0x8018,Wide-area AF (S)
+0xD05D,Photo AF-area mode,32793,0x8019,Wide-area AF (L)
+0xD05D,Photo AF-area mode,32794,0x801A,Wide-area AF (L - Person)
+0xD05D,Photo AF-area mode,32795,0x801B,Wide-area AF (L - Animal)
+0xD05D,Photo AF-area mode,32798,0x801E,Wide-area AF (C1)
+0xD05D,Photo AF-area mode,32799,0x801F,Wide-area AF (C2)
+0xD05D,Photo AF-area mode,32800,0x8020,Auto-area AF (Person)
+0xD05D,Photo AF-area mode,32801,0x8021,Auto-area AF (Animal)
+0xD060,IPTC Preset Select,0,0x0,Off
+0xD060,IPTC Preset Select,1,0x1,Preset No.1
+0xD060,IPTC Preset Select,2,0x2,Preset No.2
+0xD060,IPTC Preset Select,3,0x3,Preset No.3
+0xD060,IPTC Preset Select,4,0x4,Preset No.4
+0xD060,IPTC Preset Select,5,0x5,Preset No.5
+0xD060,IPTC Preset Select,6,0x6,Preset No.6
+0xD060,IPTC Preset Select,7,0x7,Preset No.7
+0xD060,IPTC Preset Select,8,0x8,Preset No.8
+0xD060,IPTC Preset Select,9,0x9,Preset No.9
+0xD060,IPTC Preset Select,10,0xA,Preset No.10
+0xD060,IPTC Preset Select,11,0xB,Preset No.11
+0xD060,IPTC Preset Select,12,0xC,Preset No.12
+0xD060,IPTC Preset Select,13,0xD,Preset No.13
+0xD061,Still Focus Mode,0,0x0,AF-S
+0xD061,Still Focus Mode,1,0x1,AF-C
+0xD061,Still Focus Mode,4,0x4,MF
+0xD061,Still Focus Mode,5,0x5,AF-A
+0xD068,Continuous Low Speed,1,0x1,1 fps
+0xD068,Continuous Low Speed,2,0x2,2 fps
+0xD068,Continuous Low Speed,3,0x3,3 fps
+0xD068,Continuous Low Speed,4,0x4,4 fps
+0xD068,Continuous Low Speed,5,0x5,5 fps
+0xD068,Continuous Low Speed,6,0x6,6 fps
+0xD068,Continuous Low Speed,7,0x7,7 fps
+0xD06A,Exposure Delay,0,0x0,Off
+0xD06A,Exposure Delay,2,0x2,0.2 sec.
+0xD06A,Exposure Delay,5,0x5,0.5 sec.
+0xD06A,Exposure Delay,10,0xA,1 sec.
+0xD06A,Exposure Delay,20,0x14,2 sec.
+0xD06A,Exposure Delay,30,0x1E,3 sec.
+0xD06B,Long Exposure NR,0,0x0,Off
+0xD06B,Long Exposure NR,1,0x1,On
+0xD06C,Numbering Mode,0,0x0,Off
+0xD06C,Numbering Mode,1,0x1,On
+0xD070,High ISO NR,0,0x0,Off
+0xD070,High ISO NR,2,0x2,Low
+0xD070,High ISO NR,3,0x3,Normal
+0xD070,High ISO NR,4,0x4,High
+0xD075,Flash Slow Speed Limit,65537,0x10001,1 sec.
+0xD075,Flash Slow Speed Limit,65538,0x10002,1/2 sec.
+0xD075,Flash Slow Speed Limit,65540,0x10004,1/4 sec.
+0xD075,Flash Slow Speed Limit,65544,0x10008,1/8 sec.
+0xD075,Flash Slow Speed Limit,65551,0x1000F,1/15 sec.
+0xD075,Flash Slow Speed Limit,65566,0x1001E,1/30 sec.
+0xD075,Flash Slow Speed Limit,65596,0x1003C,1/60 sec.
+0xD075,Flash Slow Speed Limit,131073,0x20001,2 sec.
+0xD075,Flash Slow Speed Limit,262145,0x40001,4 sec.
+0xD075,Flash Slow Speed Limit,524289,0x80001,8 sec.
+0xD075,Flash Slow Speed Limit,983041,0xF0001,15 sec.
+0xD075,Flash Slow Speed Limit,1966081,0x1E0001,30 sec.
+0xD078,,0,0x0,AE & flash bracketing
+0xD078,,1,0x1,AE bracketing
+0xD078,,2,0x2,Flash bracketing
+0xD078,,3,0x3,WB bracketing
+0xD078,,4,0x4,ADL bracketing
+0xD079,Auto bracketing(mode M),0,0x0,Flash/speed
+0xD079,Auto bracketing(mode M),1,0x1,Flash/speed/aperture
+0xD079,Auto bracketing(mode M),2,0x2,Flash/aperture
+0xD079,Auto bracketing(mode M),3,0x3,Flash
+0xD079,Auto bracketing(mode M),4,0x4,Flash/ISO sensitivity
+0xD07A,Bracketing Order,0,0x0,[0] -> [-] -> [+]
+0xD07A,Bracketing Order,1,0x1,[-] -> [0] -> [+]
+0xD08A,Slot empty release lock,0,0x0,Release locked
+0xD08A,Slot empty release lock,1,0x1,Enable release
+0xD08D,Enable AF Area Point,0,0x0,All points
+0xD08D,Enable AF Area Point,1,0x1,Skip
+0xD08F,Image Sensor Cleaning,0,0x0,Cleaning off
+0xD08F,Image Sensor Cleaning,2,0x2,Clean at shutdown
+0xD091,Enable Comment,0,0x0,Off
+0xD091,Enable Comment,1,0x1,On
+0xD092,Orientation Sensor Mode,0,0x0,Off
+0xD092,Orientation Sensor Mode,1,0x1,On
+0xD09F,Face detection on matrix metering,0,0x0,Off
+0xD09F,Face detection on matrix metering,1,0x1,On
+0xD0A2,Microphone sensitivity,0,0x0,Auto sensitivity
+0xD0A2,Microphone sensitivity,1,0x1,Manual sensitivity
+0xD0A2,Microphone sensitivity,2,0x2,Microphone off
+0xD0A3,Movie Record Destination,1,0x1,Slot 1
+0xD0A3,Movie Record Destination,2,0x2,Slot 2
+0xD0AA,Movie Wind Noise Reduction,0,0x0,Off
+0xD0AA,Movie Wind Noise Reduction,1,0x1,On
+0xD0AC,Frequency response,0,0x0,Wide range
+0xD0AC,Frequency response,1,0x1,Vocal range
+0xD0AD,Movie Auto ISO,0,0x0,Off
+0xD0AD,Movie Auto ISO,1,0x1,On
+0xD0AF,Movie File Type,2049,0x801,H.264 8-bit (MP4)
+0xD0AF,Movie File Type,67584,0x10800,H.265 8-bit (MOV)
+0xD0AF,Movie File Type,68096,0x10A00,H.265 10-bit (MOV)
+0xD0AF,Movie File Type,134146,0x20C02,N-RAW 12-bit (NEV)
+0xD0AF,Movie File Type,1051136,0x100A00,ProRes 422 HQ 10-bit (MOV)
+0xD0AF,Movie File Type,1117184,0x110C00,ProRes RAW HQ 12-bit (MOV)
+0xD0AF,Movie File Type,3214339,0x310C03,R3D NE 12-bit (R3D)
+0xD0B7,Flicker Reduction Setting,0,0x0,Off
+0xD0B7,Flicker Reduction Setting,1,0x1,On
+0xD0BA,Diffraction Compensation,0,0x0,Off
+0xD0BA,Diffraction Compensation,1,0x1,On
+0xD0BC,Movie Auto Distortion,0,0x0,Off
+0xD0BC,Movie Auto Distortion,1,0x1,On
+0xD0C0,Enable Bracketing,0,0x0,Off
+0xD0C0,Enable Bracketing,1,0x1,On
+0xD0C1,AE Bracketing Step,2,0x2,0.3
+0xD0C1,AE Bracketing Step,3,0x3,0.5
+0xD0C1,AE Bracketing Step,4,0x4,0.7
+0xD0C1,AE Bracketing Step,6,0x6,1.0
+0xD0C1,AE Bracketing Step,8,0x8,1.3
+0xD0C1,AE Bracketing Step,9,0x9,1.5
+0xD0C1,AE Bracketing Step,10,0xA,1.7
+0xD0C1,AE Bracketing Step,12,0xC,2.0
+0xD0C1,AE Bracketing Step,14,0xE,2.3
+0xD0C1,AE Bracketing Step,15,0xF,2.5
+0xD0C1,AE Bracketing Step,16,0x10,2.7
+0xD0C1,AE Bracketing Step,18,0x12,3.0
+0xD0C2,AE Bracketing Pattern,1027,0x403,"3 images (normal, under and over)"
+0xD0C2,AE Bracketing Pattern,1029,0x405,"5 images (normal, 2 unders and 2 overs)"
+0xD0C2,AE Bracketing Pattern,1031,0x407,"7 images (normal, 3 unders and 3 overs)"
+0xD0C2,AE Bracketing Pattern,1033,0x409,"9 images (normal, 4 unders and 4 overs)"
+0xD0C4,WB Bracketing Step,1,0x1,1 EV
+0xD0C4,WB Bracketing Step,2,0x2,2 EV
+0xD0C4,WB Bracketing Step,3,0x3,3 EV
+0xD0C5,WB Bracketing Pattern,0,0x0,0 image
+0xD0C5,WB Bracketing Pattern,1027,0x403,"3 images (normal, under and over)"
+0xD0C5,WB Bracketing Pattern,1029,0x405,"5 images (normal, 2 unders and 2 overs)"
+0xD0C5,WB Bracketing Pattern,1031,0x407,"7 images (normal, 3 unders and 3 overs)"
+0xD0C5,WB Bracketing Pattern,1033,0x409,"9 images (normal, 4 unders and 4 overs)"
+0xD0C6,ADL Bracketing Pattern,0,0x0,0 shots
+0xD0C6,ADL Bracketing Pattern,2,0x2,2 shots (Off -> User setting)
+0xD0C6,ADL Bracketing Pattern,3,0x3,3 shots (Off -> Low -> Normal)
+0xD0C6,ADL Bracketing Pattern,4,0x4,4 shots (Off -> Low -> Normal -> High)
+0xD0C6,ADL Bracketing Pattern,5,0x5,5 shots (Off -> Low -> Normal -> High -> Extra high)
+0xD0C6,ADL Bracketing Pattern,261,0x105,5 shots (Off -> Low -> Normal -> High -> Extra high1)
+0xD0C6,ADL Bracketing Pattern,517,0x205,5 shots (Low -> Normal -> High -> Extra high1 -> Extra high2)
+0xD0C7,ADL Bracketing Step,2,0x2,Low
+0xD0C7,ADL Bracketing Step,3,0x3,Normal
+0xD0C7,ADL Bracketing Step,4,0x4,High
+0xD0C7,ADL Bracketing Step,5,0x5,Extra high
+0xD0C7,ADL Bracketing Step,261,0x105,Extra high 1
+0xD0C7,ADL Bracketing Step,517,0x205,Extra high 2
+0xD0C7,ADL Bracketing Step,65535,0xFFFF,Auto
+0xD0CD,Save Focus Position,0,0x0,Off
+0xD0CD,Save Focus Position,1,0x1,On
+0xD0F7,Vignette Control,0,0x0,Off
+0xD0F7,Vignette Control,2,0x2,Low
+0xD0F7,Vignette Control,3,0x3,Normal
+0xD0F7,Vignette Control,4,0x4,High
+0xD0F8,Auto Distortion,0,0x0,Off
+0xD0F8,Auto Distortion,1,0x1,On
+0xD0FC,User Mode,19,0x13,P
+0xD0FC,User Mode,20,0x14,S
+0xD0FC,User Mode,21,0x15,A
+0xD0FC,User Mode,22,0x16,M
+0xD0FC,User Mode,23,0x17,Auto
+0xD104,AF Lock Status,0,0x0,Lock released
+0xD104,AF Lock Status,1,0x1,Locked
+0xD105,AE Lock Status,0,0x0,Lock released
+0xD105,AE Lock Status,1,0x1,Locked
+0xD106,FV Lock Status,0,0x0,Lock released
+0xD106,FV Lock Status,1,0x1,Locked
+0xD10C,,0,0x0,Card
+0xD10C,,1,0x1,SDRAM
+0xD10C,,2,0x2,Card and SDRAM
+0xD112,TV Lock Setting,0,0x0,Off
+0xD112,TV Lock Setting,1,0x1,On
+0xD113,AV Lock Setting,0,0x0,Off
+0xD113,AV Lock Setting,1,0x1,On
+0xD118,Exposure comp. for flash,0,0x0,Entire frame
+0xD118,Exposure comp. for flash,1,0x1,Background only
+0xD12F,AWB Lock Status,0,0x0,Lock released
+0xD12F,AWB Lock Status,1,0x1,Locked
+0xD130,HDR Mode,0,0x0,Off
+0xD130,HDR Mode,1,0x1,On (single photo)
+0xD130,HDR Mode,257,0x101,On (Continuous)
+0xD132,HDR Strength,2,0x2,Low
+0xD132,HDR Strength,3,0x3,Normal
+0xD132,HDR Strength,4,0x4,High
+0xD132,HDR Strength,5,0x5,Extra high
+0xD132,HDR Strength,65535,0xFFFF,Auto
+0xD133,HDR Save Individual Images,0,0x0,Off
+0xD133,HDR Save Individual Images,1,0x1,On
+0xD138,Vibration Reduction,0,0x0,Off
+0xD138,Vibration Reduction,1,0x1,Normal
+0xD138,Vibration Reduction,2,0x2,Sports
+0xD141,WB Auto Type,0,0x0,Keep overall atmosphere
+0xD141,WB Auto Type,1,0x1,Keep warm lighting colors
+0xD141,WB Auto Type,2,0x2,Keep white
+0xD148,Slot2 Function,0,0x0,Overflow
+0xD148,Slot2 Function,1,0x1,Backup
+0xD148,Slot2 Function,2,0x2,RAW primary - JPEG secondary
+0xD148,Slot2 Function,4,0x4,JPEG primary - JPEG secondary
+0xD14E,Active D-Lighting,0,0x0,Off
+0xD14E,Active D-Lighting,2,0x2,Low
+0xD14E,Active D-Lighting,3,0x3,Normal
+0xD14E,Active D-Lighting,4,0x4,High
+0xD14E,Active D-Lighting,261,0x105,Extra high 1
+0xD14E,Active D-Lighting,517,0x205,Extra high 2
+0xD14E,Active D-Lighting,65535,0xFFFF,Auto
+0xD14F,WB Fluorescent Type,3,0x3,White fluorescent lamp
+0xD14F,WB Fluorescent Type,4,0x4,Day white fluorescent lamp
+0xD14F,WB Fluorescent Type,5,0x5,Daylight fluorescent lamp
+0xD156,Primary Slot,1,0x1,Slot 1
+0xD156,Primary Slot,2,0x2,Slot 2
+0xD16A,Auto ISO Sensitivity,0,0x0,On
+0xD16A,Auto ISO Sensitivity,1,0x1,Off
+0xD16E,Extended Shutter Speeds Manual,0,0x0,Off
+0xD16E,Extended Shutter Speeds Manual,1,0x1,On
+0xD17B,Apply settings to live view,0,0x0,Priority to shooting settings
+0xD17B,Apply settings to live view,1,0x1,Ease of viewing
+0xD17D,Movie AF Speed When To Apply,0,0x0,Always
+0xD17D,Movie AF Speed When To Apply,1,0x1,Only while recording
+0xD180,Flush Burst Prioritize,0,0x0,Speed priority
+0xD180,Flush Burst Prioritize,1,0x1,Dimming accuracy priority
+0xD1A6,Photo / Video Selector,0,0x0,Photo mode
+0xD1A6,Photo / Video Selector,1,0x1,Video mode
+0xD1AC,Live View Image Size,1,0x1,QVGA
+0xD1AC,Live View Image Size,2,0x2,VGA
+0xD1AC,Live View Image Size,3,0x3,XGA
+0xD1AD,Silent shooting,0,0x0,Off
+0xD1AD,Silent shooting,1,0x1,On
+0xD1AF,Exposure metering mode(video),2,0x2,Center-weighted metering
+0xD1AF,Exposure metering mode(video),3,0x3,Matrix metering
+0xD1AF,Exposure metering mode(video),32784,0x8010,Highlight-weighted metering
+0xD1B7,Live View Temperature Status,0,0x0,Normal
+0xD1B7,Live View Temperature Status,1,0x1,Medium low
+0xD1B7,Live View Temperature Status,2,0x2,Medium high
+0xD1B7,Live View Temperature Status,3,0x3,High
+0xD1B7,Live View Temperature Status,4,0x4,Countdown
+0xD1B9,Detection Peaking,0,0x0,Off
+0xD1B9,Detection Peaking,1,0x1,Low
+0xD1B9,Detection Peaking,2,0x2,Normal
+0xD1B9,Detection Peaking,3,0x3,High
+0xD1BC,Live View Image Compression,0,0x0,Basic - Size priority
+0xD1BC,Live View Image Compression,1,0x1,Basic - Quality priority
+0xD1BC,Live View Image Compression,2,0x2,Normal - Size priority
+0xD1BC,Live View Image Compression,3,0x3,Normal - Quality priority
+0xD1BC,Live View Image Compression,4,0x4,Fine - Size priority
+0xD1BC,Live View Image Compression,5,0x5,Fine - Quality priority
+0xD1C5,Auto Flash ISO Sensitivity Control,0,0x0,Subject and background
+0xD1C5,Auto Flash ISO Sensitivity Control,1,0x1,Subject only
+0xD1DE,External Recording Control,0,0x0,Off
+0xD1DE,External Recording Control,1,0x1,On
+0xD1F2,Active Slot,0,0x0,Card not inserted
+0xD1F2,Active Slot,1,0x1,Slot 1
+0xD1F2,Active Slot,2,0x2,Slot 2
+0xD1F2,Active Slot,3,0x3,Slot 1 & slot 2
+0xD1F8,Movie AF-area mode,32784,0x8010,Single-point AF
+0xD1F8,Movie AF-area mode,32785,0x8011,Auto-area AF
+0xD1F8,Movie AF-area mode,32792,0x8018,Wide-area AF (S)
+0xD1F8,Movie AF-area mode,32793,0x8019,Wide-area AF (L)
+0xD1F8,Movie AF-area mode,32798,0x801E,Wide-area AF (C1)
+0xD1F8,Movie AF-area mode,32799,0x801F,Wide-area AF (C2)
+0xD1F8,Movie AF-area mode,32819,0x8033,Target tracking AF
+0xD1F9,Movie Vibration Reduction,0,0x0,Off
+0xD1F9,Movie Vibration Reduction,1,0x1,Normal
+0xD1F9,Movie Vibration Reduction,2,0x2,Sports
+0xD1F9,Movie Vibration Reduction,100,0x64,Same as photo settings
+0xD1FA,Movie Focus Mode,0,0x0,AF-S
+0xD1FA,Movie Focus Mode,1,0x1,AF-C
+0xD1FA,Movie Focus Mode,2,0x2,AF-F
+0xD1FA,Movie Focus Mode,4,0x4,MF
+0xD1FB,Record Time Codes,0,0x0,Off
+0xD1FB,Record Time Codes,1,0x1,On
+0xD1FB,Record Time Codes,2,0x2,On (with HDMI external output)
+0xD1FC,Count Up Method,0,0x0,Rec Run
+0xD1FC,Count Up Method,1,0x1,Free Run
+0xD1FE,Drop Frame,0,0x0,Off
+0xD1FE,Drop Frame,1,0x1,On
+0xD200,,1,0x1,Standard
+0xD200,,2,0x2,Neutral
+0xD200,,3,0x3,Vivid
+0xD200,,4,0x4,Monochrome
+0xD200,,5,0x5,Portrait
+0xD200,,6,0x6,Landscape
+0xD200,,7,0x7,Flat
+0xD200,,8,0x8,Auto
+0xD200,,9,0x9,Flat Monochrome
+0xD200,,10,0xA,Deep Tone Monochrome
+0xD200,,11,0xB,Rich Tone Portrait
+0xD200,,101,0x65,Dream
+0xD200,,102,0x66,Morning
+0xD200,,103,0x67,Pop
+0xD200,,104,0x68,Sunday
+0xD200,,105,0x69,Somber
+0xD200,,106,0x6A,Drama
+0xD200,,107,0x6B,Silence
+0xD200,,108,0x6C,Bleach
+0xD200,,109,0x6D,Melancholic
+0xD200,,110,0x6E,Pure
+0xD200,,111,0x6F,Denim
+0xD200,,112,0x70,Toy
+0xD200,,113,0x71,Sepia
+0xD200,,114,0x72,Blue
+0xD200,,115,0x73,Warm
+0xD200,,116,0x74,Pink
+0xD200,,117,0x75,Charcoal
+0xD200,,118,0x76,Graphite
+0xD200,,119,0x77,Binary
+0xD200,,120,0x78,Carbon
+0xD20F,Movie Capture Area Crop,0,0x0,FX
+0xD20F,Movie Capture Area Crop,2,0x2,DX
+0xD211,Movie WB Auto Type,0,0x0,Keep overall atmosphere
+0xD211,Movie WB Auto Type,1,0x1,Keep warm lighting colors
+0xD211,Movie WB Auto Type,2,0x2,Keep white
+0xD214,Movie WB Fluorescent Type,3,0x3,White fluorescent lamp
+0xD214,Movie WB Fluorescent Type,4,0x4,Day white fluorescent lamp
+0xD214,Movie WB Fluorescent Type,5,0x5,Daylight fluorescent lamp
+0xD21C,Movie WB Preset Data No,1,0x1,d-1
+0xD21C,Movie WB Preset Data No,2,0x2,d-2
+0xD21C,Movie WB Preset Data No,3,0x3,d-3
+0xD21C,Movie WB Preset Data No,4,0x4,d-4
+0xD21C,Movie WB Preset Data No,5,0x5,d-5
+0xD21C,Movie WB Preset Data No,6,0x6,d-6
+0xD22F,Movie WB Preset Protect 1,0,0x0,Off
+0xD22F,Movie WB Preset Protect 1,1,0x1,On
+0xD230,Movie WB Preset Protect 2,0,0x0,Off
+0xD230,Movie WB Preset Protect 2,1,0x1,On
+0xD231,Movie WB Preset Protect 3,0,0x0,Off
+0xD231,Movie WB Preset Protect 3,1,0x1,On
+0xD232,Movie WB Preset Protect 4,0,0x0,Off
+0xD232,Movie WB Preset Protect 4,1,0x1,On
+0xD233,Movie WB Preset Protect 5,0,0x0,Off
+0xD233,Movie WB Preset Protect 5,1,0x1,On
+0xD234,Movie WB Preset Protect 6,0,0x0,Off
+0xD234,Movie WB Preset Protect 6,1,0x1,On
+0xD236,Movie Noise Reduction Hi ISO,0,0x0,Off
+0xD236,Movie Noise Reduction Hi ISO,2,0x2,Low
+0xD236,Movie Noise Reduction Hi ISO,3,0x3,Normal
+0xD236,Movie Noise Reduction Hi ISO,4,0x4,High
+0xD237,Movie Active Picture Control,1,0x1,Standard
+0xD237,Movie Active Picture Control,2,0x2,Neutral
+0xD237,Movie Active Picture Control,3,0x3,Vivid
+0xD237,Movie Active Picture Control,4,0x4,Monochrome
+0xD237,Movie Active Picture Control,5,0x5,Portrait
+0xD237,Movie Active Picture Control,6,0x6,Landscape
+0xD237,Movie Active Picture Control,7,0x7,Flat
+0xD237,Movie Active Picture Control,8,0x8,Auto
+0xD237,Movie Active Picture Control,9,0x9,Flat Monochrome
+0xD237,Movie Active Picture Control,10,0xA,Deep Tone Monochrome
+0xD237,Movie Active Picture Control,11,0xB,Rich Tone Portrait
+0xD237,Movie Active Picture Control,100,0x64,Same as photo settings
+0xD237,Movie Active Picture Control,101,0x65,Dream
+0xD237,Movie Active Picture Control,102,0x66,Morning
+0xD237,Movie Active Picture Control,103,0x67,Pop
+0xD237,Movie Active Picture Control,104,0x68,Sunday
+0xD237,Movie Active Picture Control,105,0x69,Somber
+0xD237,Movie Active Picture Control,106,0x6A,Drama
+0xD237,Movie Active Picture Control,107,0x6B,Silence
+0xD237,Movie Active Picture Control,108,0x6C,Bleach
+0xD237,Movie Active Picture Control,109,0x6D,Melancholic
+0xD237,Movie Active Picture Control,110,0x6E,Pure
+0xD237,Movie Active Picture Control,111,0x6F,Denim
+0xD237,Movie Active Picture Control,112,0x70,Toy
+0xD237,Movie Active Picture Control,113,0x71,Sepia
+0xD237,Movie Active Picture Control,114,0x72,Blue
+0xD237,Movie Active Picture Control,115,0x73,Warm
+0xD237,Movie Active Picture Control,116,0x74,Pink
+0xD237,Movie Active Picture Control,117,0x75,Charcoal
+0xD237,Movie Active Picture Control,118,0x76,Graphite
+0xD237,Movie Active Picture Control,119,0x77,Binary
+0xD237,Movie Active Picture Control,120,0x78,Carbon
+0xD23A,Movie White Balance,2,0x2,Auto
+0xD23A,Movie White Balance,4,0x4,Sunny
+0xD23A,Movie White Balance,5,0x5,Fluorescent
+0xD23A,Movie White Balance,6,0x6,Incandescent
+0xD23A,Movie White Balance,7,0x7,Flash
+0xD23A,Movie White Balance,32784,0x8010,Cloudy
+0xD23A,Movie White Balance,32785,0x8011,Shade
+0xD23A,Movie White Balance,32786,0x8012,Choose color temperature
+0xD23A,Movie White Balance,32787,0x8013,Preset manual
+0xD23A,Movie White Balance,32789,0x8015,Same as photo settings
+0xD23A,Movie White Balance,32790,0x8016,Natural light auto
+0xD23B,Movie Active D-Lighting,0,0x0,Off
+0xD23B,Movie Active D-Lighting,2,0x2,Low
+0xD23B,Movie Active D-Lighting,3,0x3,Normal
+0xD23B,Movie Active D-Lighting,4,0x4,High
+0xD23B,Movie Active D-Lighting,5,0x5,Extra high
+0xD23D,Movie Attenuator,0,0x0,Off
+0xD23D,Movie Attenuator,1,0x1,On
+0xD23E,Movie Vignette Control,0,0x0,Off
+0xD23E,Movie Vignette Control,2,0x2,Low
+0xD23E,Movie Vignette Control,3,0x3,Normal
+0xD23E,Movie Vignette Control,4,0x4,High
+0xD23F,Movie Diffraction Compensation,0,0x0,Off
+0xD23F,Movie Diffraction Compensation,1,0x1,On
+0xD314,Electronic VR,0,0x0,Off
+0xD314,Electronic VR,1,0x1,On
+0xD314,Electronic VR,2,0x2,High sensitivity
+0xD314,Electronic VR,3,0x3,Rear
+0xD314,Electronic VR,4,0x4,Stereo(binaural)
+0xD314,Electronic VR,5,0x5,5 sec.
+0xD314,Electronic VR,6,0x6,Airplanes
+0xD314,Electronic VR,7,0x7,Flat
+0xD314,Electronic VR,8,0x8,8 shots
+0xD314,Electronic VR,10,0xA,10 sec.
+0xD314,Electronic VR,16,0x10,16 shots
+0xD314,Electronic VR,20,0x14,2.0 sec.
+0xD314,Electronic VR,30,0x1E,3.0 sec.
+0xD314,Electronic VR,32,0x20,32 shots
+0xD314,Electronic VR,100,0x64,Same as photo settings
+0xD314,Electronic VR,255,0xFF,Whole area
+0xD314,Electronic VR,257,0x101,On (extend)
+0xD314,Electronic VR,513,0x201,On (synch)

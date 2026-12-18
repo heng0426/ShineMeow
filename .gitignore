@@ -1,0 +1,28 @@
+# Gradle & build outputs
+.gradle/
+**/build/
+buildSrc/.gradle/
+captures/
+.externalNativeBuild/
+**/.cxx/
+*.apk
+*.aab
+*.ap_
+
+# Local machine & signing configs
+local.properties
+keystore.properties
+*.jks
+*.keystore
+.env
+.env.*
+
+# IDE & OS
+*.iml
+.idea/
+.DS_Store
+Thumbs.db
+
+# Temporary / tool working dirs
+.tmp/
+.workbuddy/

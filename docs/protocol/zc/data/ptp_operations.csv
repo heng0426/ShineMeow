@@ -1,0 +1,42 @@
+﻿op_hex,op_dec,name,kind,used_in_v193,evidence
+0x1001,4097,GetDeviceInfo,standard,yes,TK.b / C0877cK(USB) / C0706aK(Wi-Fi)
+0x1002,4098,OpenSession,standard,yes,C0706aK / C0877cK (sessionID=1)
+0x1003,4099,CloseSession,standard,yes,TK.s (配对完成后)
+0x1004,4100,GetStorageIDs,standard,yes,TK.b / TK.m0
+0x1007,4103,GetObjectHandles,standard,yes,TK.m0 (params -1,-1,0)
+0x1008,4104,GetObjectInfo,standard,yes,TK.E / TK.m0
+0x100A,4106,GetThumb,standard,yes,TK.m0
+0x1014,4116,GetDevicePropDesc,standard,yes,m80.u0 / m80.g0 (能力查询)
+0x1015,4117,GetDevicePropValue,standard,yes,m80.y0 / m80.e0 / m80.t0 / TK
+0x1016,4118,SetDevicePropValue,standard,yes,TK.j0 (数据阶段事务)
+0x101B,4123,GetPartialObject,standard,yes,TK
+0x9803,38915,GetObjectPropsSupported(MTP),mtp,yes,TK.zK (param 0xDC8A)
+0x9805,38917,GetObjectPropList(MTP),mtp,yes,TK.c (prop 0xDC07 文件名)
+0x90C0,37056,InitiateCaptureRecInSdram,nikon,dict-only,uy 字典表
+0x90C1,37057,AfDrive,nikon,yes,m80.L0
+0x90C2,37058,SetControlMode,nikon,yes,m80.z0
+0x90C7,37063,GetEvent,nikon,yes,LZ 事件兜底
+0x90C8,37064,DeviceReady,nikon,yes,m80.K0 / m80.L0 / m80.P(37064)
+0x90CA,37066,GetVendorPropCodes,nikon,dict-only,uy 字典表
+0x90CB,37067,AfCaptureSDRAM,nikon,dict-only,uy 字典表
+0x9201,37377,StartLiveView,nikon,yes,m80.T (P(37377))
+0x9202,37378,EndLiveView,nikon,yes,m80.T / hm
+0x9203,37379,GetLiveViewImg,nikon,yes,m80.f0 (legacy 帧读取)
+0x9205,37381,ChangeAfArea,nikon,yes,m80.L0 (两个 u16 坐标)
+0x9207,37383,InitiateCaptureRecInMedia,nikon,yes,n20
+0x920A,37386,StartMovieRec,nikon,yes,m80.D0
+0x920B,37387,EndMovieRec,nikon,yes,B10 / D20 / d30.W
+0x920C,37388,TerminateCapture(Bulb),nikon,dict-only,uy 字典表
+0x920F,37391,GetFhdPicture,nikon,yes,TK (i0(37391))
+0x935A,37722,Nikon ConfirmPairing,nikon,yes,TK.s (param 0x2001)
+0x9416,37918,PowerZoomByFocalLength,nikon,dict-only,uy 字典表
+0x941C,37916,GetEventEx,nikon,yes,TK 连接初始化 / JK / LZ
+0x9421,37921,Nikon GetObjectSize(u64),nikon,yes,TK.F / TK.m0 (返回 u64)
+0x9424,37924,StartTracking,nikon,yes,m80.L0
+0x9425,37925,EndTracking,nikon,yes,m80.h (i0(37925))
+0x9428,37928,GetLiveViewImgEx,nikon,yes,m80.T (能力集含则优先)
+0x9431,37937,GetPartialObjectHiSpeed,nikon,yes,TK.X / TK.Y (8 处)
+0x9435,37941,ChangeApplicationMode,nikon,yes,TK.b / OZ
+0x943B,37947,Nikon 厂商扩展查询,nikon,yes,TK (i0(37947))
+0x9451,37945,GetVendorCodes(Z8/Z9),nikon,dict-only,uy 字典表
+0x952B,38187,Nikon 配对状态查询,nikon,yes,TK.s (i0(38187))
