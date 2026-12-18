@@ -437,6 +437,8 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra("census", false)) vm.runPropCensus()
         // 整理诊断：--ez dircensus true（只读打印 ShineMeow 目录树，看 logcat「DIRCENSUS」）
         if (intent.getBooleanExtra("dircensus", false)) vm.dumpDirCensus()
+        // 类型判定诊断：--ez typeprobe true（抽样读 0x1014 的 ObjectFormat，看 logcat「TYPEPROBE」）
+        if (intent.getBooleanExtra("typeprobe", false)) vm.runTypeProbe()
         // 自动化入口：--ez openshoot true 触发 R8 特殊拍摄 opcode 探针（结果看 logcat「R8探针」）
         if (intent.getBooleanExtra("openshoot", false)) vm.runOpenShootProbe()
         // 属性区间扫描（诊断）：--ei scanFrom 53546 --ei scanTo 53570（十进制属性码）
@@ -612,6 +614,8 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("census", false) == true) vm.runPropCensus()
         // 整理诊断：--ez dircensus true（只读打印 ShineMeow 目录树，看 logcat「DIRCENSUS」）
         if (intent?.getBooleanExtra("dircensus", false) == true) vm.dumpDirCensus()
+        // 类型判定诊断：--ez typeprobe true（抽样读 0x1014 的 ObjectFormat，看 logcat「TYPEPROBE」）
+        if (intent?.getBooleanExtra("typeprobe", false) == true) vm.runTypeProbe()
         // 自动化入口：--ez openshoot true 触发 R8 特殊拍摄 opcode 探针（0x9447 查 → 0x9445 试参 → 0x9446 收尾）
         if (intent?.getBooleanExtra("openshoot", false) == true) vm.runOpenShootProbe()
         // 属性区间扫描（诊断）：--ei scanFrom 53546 --ei scanTo 53570（十进制属性码）

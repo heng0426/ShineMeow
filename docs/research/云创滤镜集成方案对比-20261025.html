@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>尼康云创滤镜集成方案调研与选型对比 · 2026-10-25</title>
+<style>
+  :root{
+    --bg:#f6f7f5; --panel:#ffffff; --panel2:#fbfbf9;
+    --ink:#171a1f; --ink2:#59616d; --ink3:#8a929e;
+    --line:#e2e4df; --line2:#eef0ec;
+    --accent:#2c6e63; --accent-soft:#e7f1ee;
+    --good:#1c7a4c; --good-soft:#e6f4ec;
+    --warn:#9a6200; --warn-soft:#fdf1dc;
+    --bad:#a92a22; --bad-soft:#fbe8e6;
+    --sys:#2459c4; --sys-soft:#e8eefb;
+    --radius:10px;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0e1014; --panel:#15181e; --panel2:#181c23;
+      --ink:#e7e9ec; --ink2:#a2aab6; --ink3:#767f8c;
+      --line:#272c34; --line2:#20242b;
+      --accent:#5fb3a3; --accent-soft:#16302b;
+      --good:#57c78d; --good-soft:#15291f;
+      --warn:#e0a44a; --warn-soft:#2a2317;
+      --bad:#ef7f74; --bad-soft:#2c1917;
+      --sys:#7ba2f5; --sys-soft:#161f33;
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+    font-size:14px;line-height:1.65;-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1420px;margin:0 auto;padding:40px 26px 80px}
+  header.top{border-bottom:1px solid var(--line);padding-bottom:26px;margin-bottom:30px}
+  .eyebrow{font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:600;margin-bottom:10px}
+  h1{font-size:29px;line-height:1.28;margin:0 0 12px;letter-spacing:-.01em;font-weight:680}
+  .lede{color:var(--ink2);max-width:920px;margin:0 0 18px;font-size:14.5px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);
+    border-radius:999px;padding:4px 11px;font-size:12px;color:var(--ink2)}
+  .chip b{color:var(--ink);font-weight:600}
+  h2{font-size:19px;font-weight:660;margin:44px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:15.5px;font-weight:640;margin:26px 0 10px}
+  h4{font-size:13.5px;font-weight:640;margin:18px 0 8px;color:var(--ink2)}
+  p{margin:0 0 10px}
+  ul,ol{margin:0 0 12px;padding-left:22px}
+  li{margin:0 0 5px}
+  a{color:var(--sys);text-decoration:none;border-bottom:1px solid color-mix(in srgb, var(--sys) 30%, transparent)}
+  a:hover{border-bottom-color:var(--sys)}
+  code,.k{font-family:var(--mono);font-size:12.5px;background:var(--panel2);border:1px solid var(--line2);
+    border-radius:5px;padding:1px 5px;color:var(--ink)}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin:0 0 16px}
+  .panel.tight{padding:12px 14px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media (max-width:1000px){.grid2,.grid3{grid-template-columns:1fr}}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);
+    border-radius:var(--radius);overflow:hidden;font-size:13px;margin:0 0 16px}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line2);vertical-align:top}
+  th{background:var(--panel2);font-weight:640;color:var(--ink2);font-size:12.5px;white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  td.small{font-size:12.5px;color:var(--ink2)}
+  .tag{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:999px;font-weight:600;white-space:nowrap}
+  .tag.ok{background:var(--good-soft);color:var(--good)}
+  .tag.warn{background:var(--warn-soft);color:var(--warn)}
+  .tag.bad{background:var(--bad-soft);color:var(--bad)}
+  .tag.info{background:var(--sys-soft);color:var(--sys)}
+  .tag.mute{background:var(--panel2);color:var(--ink3);border:1px solid var(--line)}
+  .callout{border-left:3px solid var(--accent);background:var(--accent-soft);padding:12px 15px;border-radius:0 8px 8px 0;margin:0 0 16px}
+  .callout.warn{border-left-color:var(--warn);background:var(--warn-soft)}
+  .callout.bad{border-left-color:var(--bad);background:var(--bad-soft)}
+  .callout p:last-child{margin-bottom:0}
+  .kv{display:grid;grid-template-columns:132px 1fr;gap:6px 14px;font-size:13px}
+  .kv dt{color:var(--ink3)}
+  .kv dd{margin:0}
+  .scheme{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:18px 20px;margin:0 0 18px}
+  .scheme > .hd{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+  .scheme > .hd .no{font-family:var(--mono);font-size:12px;color:var(--accent);font-weight:700}
+  .scheme > .hd h3{margin:0;font-size:17px}
+  .scheme .sub{color:var(--ink2);font-size:13px;margin:0 0 12px}
+  .foot{color:var(--ink3);font-size:12px;margin-top:34px;border-top:1px solid var(--line);padding-top:14px}
+  .src{font-family:var(--mono);font-size:12px;color:var(--sys);word-break:break-all}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="eyebrow">Nikon Imaging Cloud · 集成可行性调研</div>
+  <h1>尼康云创滤镜：资料整理与 App 集成方案对比</h1>
+  <p class="lede">先厘清「尼康云创滤镜」到底是什么（服务 / 内容 / 文件 / 底层系统四层），再落到本项目（ShineMeow，Z6 II + Android PTP 双通道）的实际约束上，给出 5 个候选方案 + 1 个排除项，逐项列出所需技术能力、可用开源资源、优缺点与适用场景。</p>
+  <div class="meta">
+    <span class="chip">日期 <b>2026-10-25</b></span>
+    <span class="chip">实测机型 <b>Nikon Z6 II</b></span>
+    <span class="chip">通道 <b>USB PTP / Wi-Fi PTP-IP</b></span>
+    <span class="chip">方案数 <b>5 候选 + 1 排除</b></span>
+    <span class="chip">结论 <b>推荐 A→B→D 分阶段</b></span>
+  </div>
+</header>
+
+<!-- ============ 1 结论 ============ -->
+<h2>1 · 一句话结论（先看这里）</h2>
+
+<div class="callout">
+  <p><b>云创滤镜本身搬不进 App，但"用得上"的部分搬得进。</b>三条硬约束决定了路线：</p>
+</div>
+
+<div class="grid3">
+  <div class="panel tight">
+    <span class="tag bad">硬约束 1</span>
+    <h4>相机 PTP 不能写文件</h4>
+    <p class="small">尼康相机侧限制：存储访问模式是 <code>Read-only with delete</code>，gphoto 官方答复「For Nikons uploading files is not possible」。App 无法通过 PTP 把 NP3 直接推进 SD 卡。</p>
+  </div>
+  <div class="panel tight">
+    <span class="tag bad">硬约束 2</span>
+    <h4>云创同步链路在机身固件里</h4>
+    <p class="small">相机 ↔ 尼康云创是机身网络菜单 + 尼康账号的专有流程，第三方无法介入；且它与 App 所占的 PTP 会话互斥（相机不能同时当远程终端和云创终端）。</p>
+  </div>
+  <div class="panel tight">
+    <span class="tag warn">硬约束 3</span>
+    <h4>Z6 II 不在 Flexible Color 名单</h4>
+    <p class="small">云创滤镜（NP3 / 柔性色彩）仅 Z6III、Z5II、Z50II、Zf、ZR 及 Z8(≥FW3.0)、Z9(≥FW5.3) 支持。Z6 II 只能用经典自定义优化校准（NCP/NP2）与 20 档创意优化校准。</p>
+  </div>
+</div>
+
+<div class="callout warn">
+  <p><b>但有一个已经被验证的抓手：</b>机身优化校准属性 <code>0xD200</code> 可写，枚举里含 <code>201~209</code>（推断即自定义槽位 C-1…C-9，待机身菜单核对）。也就是说——<b>配方一旦进了机身，App 就能远程切换它</b>；进机身这一步要么走官方云创（用户自己操作），要么走 SD 卡 <code>NIKON/CUSTOMPC</code>（App 生成文件 + 用户拷卡）。</p>
+</div>
+
+<h3>推荐路线</h3>
+<table>
+  <tr><th>阶段</th><th>做什么</th><th>为什么先做</th><th>验收</th></tr>
+  <tr>
+    <td><span class="tag info">P0</span> 槽位切换</td>
+    <td>遥控页「优化校准」胶囊扩到 201~209，命名「自定义 C-1…C-9」；连机读 desc 决定显示哪些</td>
+    <td>零新增协议、零新增依赖，App 已实证 0xD200 可写且读回一致</td>
+    <td>用户在机身注册一个配方 → App 切到该槽 → 读回值一致</td>
+  </tr>
+  <tr>
+    <td><span class="tag info">P1</span> 配方管理器</td>
+    <td>App 内导入/解析/预览/重命名 NP3·NP2·NCP，导出到「NIKON/CUSTOMPC」命名规范，配拷卡指引</td>
+    <td>把官方云创和读卡器之间的断点补上，且不触碰任何协议红线</td>
+    <td>App 生成的 NP3 与 NX Studio 导出的同参数文件按字节可比对</td>
+  </tr>
+  <tr>
+    <td><span class="tag info">P2</span> 手机端渲染</td>
+    <td>NP3 参数 → 3D LUT，对已下载的 JPEG/NEF 套用近似效果</td>
+    <td>唯一能让 Z6 II 这类老机型"用上云创同款观感"的路径</td>
+    <td>同一场景机身直出 vs App 渲染的 ΔE 可控（先定验收阈值）</td>
+  </tr>
+</table>
+
+<!-- ============ 2 资料整理 ============ -->
+<h2>2 · 尼康云创滤镜：资料整理</h2>
+
+<h3>2.1 四层概念要先拆开</h3>
+<p>中文圈把这几层混称为「云创滤镜」，做技术方案时必须分开：</p>
+<table>
+  <tr><th>层</th><th>官方名</th><th>是什么</th><th>能否被第三方程序操作</th></tr>
+  <tr><td>①服务</td><td>尼康云创 / Nikon Imaging Cloud<br><span class="src">imagingcloud.nikon.com</span></td><td>免费云服务平台：配方下载、照片自动上传（30 天临时存储）、固件更新、C2PA 内容凭证</td><td><span class="tag bad">否</span> 机身固件 + 尼康账号专有链路</td></tr>
+  <tr><td>②内容</td><td>Imaging Recipe / 色彩方案</td><td>一组"拍摄方案"：创作者说明 + 建议机内设置 + 一个可下载的 Picture Control 预设</td><td><span class="tag warn">间接</span> 预设文件可离线获得</td></tr>
+  <tr><td>③文件</td><td>Cloud / Flexible Color Picture Control（<code>.NP3</code>）</td><td>柔性色彩优化校准文件，几百字节的二进制参数包</td><td><span class="tag ok">可</span> 格式已被社区逆向，有 MIT 读写库</td></tr>
+  <tr><td>④底层系统</td><td>Picture Control / 优化校准</td><td>尼康机内影像处理系统（标准/中性/鲜艳…+ 创意档 + 自定义档）</td><td><span class="tag ok">部分</span> 通过 PTP 属性 <code>0xD200</code> 选择档位</td></tr>
+</table>
+
+<h3>2.2 核心功能</h3>
+<div class="grid2">
+  <div class="panel">
+    <h4>云创服务的四件事</h4>
+    <ul>
+      <li><b>Imaging Recipe（色彩方案）</b>：浏览/收藏/下载摄影师与 RED 制作的直出风格，账号最多存 100 个，机身最多同时装 <b>9 个</b></li>
+      <li><b>照片传输</b>：相机连 Wi-Fi 后自动上传原图到云（30 天），再转发 Lightroom / Dropbox / Google Photos / OneDrive / Nikon Image Space，可按 JPEG / NEF / HEIF 分别指定目的地</li>
+      <li><b>固件更新</b>：云端推送，机身可在关机 + USB 供电时定时自动升级</li>
+      <li><b>真实性服务</b>：C2PA Content Credentials（仅部分机型/地区）</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h4>一个 Recipe 里有什么</h4>
+    <ul>
+      <li>创作者署名、创作理念、推荐场景</li>
+      <li><b>建议机内设置</b>：白平衡（如「阴天 + A0.5 M1.0」）、曝光补偿等——<b>这些不在 NP3 里</b></li>
+      <li><b>Cloud Picture Control 预设</b>（NP3 文件本体）</li>
+      <li>对 JPEG / HEIF 机内直接生效；对 RAW 只写元数据，作为 NX Studio 里后续调整的起点</li>
+    </ul>
+  </div>
+</div>
+
+<h3>2.3 使用方式（两条链路）</h3>
+<div class="grid2">
+  <div class="panel">
+    <h4>链路 A · 官方云同步（在线）</h4>
+    <ol>
+      <li>网页端 <span class="src">imagingcloud.nikon.com/recipe/release</span> 注册尼康 ID，浏览并「添加到已保存的色彩方案」</li>
+      <li>机身网络菜单 → 尼康云创 → 连接到尼康云创 = ON，扫码/访问码完成相机绑定</li>
+      <li>机身「设定优化校准 → 添加云优化校准文件」下载；再在「管理优化校准」里加入机身槽位</li>
+      <li>拍摄时 i 菜单 / 照片拍摄菜单选「设定优化校准」即可实时预览效果</li>
+    </ol>
+    <p class="small"><b>前提：</b>必须 Wi-Fi 联网；与 SnapBridge 的蓝牙连接互斥（云创开启时蓝牙 GPS 同步不可用）。</p>
+  </div>
+  <div class="panel">
+    <h4>链路 B · SD 卡离线导入（第三方唯一可参与的路径）</h4>
+    <ol>
+      <li>相机格式化 SD 卡（保证目录结构被识别）</li>
+      <li>卡根目录建 <code>NIKON/CUSTOMPC</code>，把 <code>.NP3</code> 复制进去（第三方工具自动编号 <code>PICCON01.NP3</code>…，卡上可放约 <b>99 个</b>）</li>
+      <li>卡插回机身（必须主插槽）→ 照片拍摄菜单 → 管理优化校准 → 载入/保存 → <b>复制到照相机</b> → 选一个存进 C-1~C-9</li>
+      <li>「设定优化校准」里选中即可；基于Flexible Color 的配方在机身上<b>不能调整或重命名</b></li>
+    </ol>
+    <p class="small"><b>注：</b>尼康工坊（NX Studio）可双向导入/导出自定义优化校准（NP3 / NP2 / NCP），并可直接作用于任意 NEF。</p>
+  </div>
+</div>
+
+<h3>2.4 技术特性</h3>
+<table>
+  <tr><th>项</th><th>内容</th></tr>
+  <tr><td>文件格式</td><td><code>NP3</code>（柔性色彩 Flexible Color，新）/ <code>NP2</code> / <code>NCP</code>（经典）。均以 <code>NCP</code> 头起始，记录式结构，大端整数；体积很小（读卡实现通常跳过 &gt;64KB 的文件）</td></tr>
+  <tr><td>参数集</td><td>约 44 个 Picture Control 参数，主要分四组：<br>· <b>影调</b>：对比度、高光、阴影、白电平、黑电平、色调曲线（≤20 控制点）<br>· <b>质感</b>：锐化、中等锐化、清晰度（Clarity）<br>· <b>色彩</b>：饱和度、色彩混合器 Color Blender（8 个色相分区，各自色相/彩度/亮度）<br>· <b>分级</b>：Color Grading 三区（阴影/中间调/高光），各含色相·彩度·亮度 + 混合 Blending + 平衡 Balance</td></tr>
+  <tr><td>关键限制</td><td><b>用了自定义色调曲线，就不再保存对比度/高光/阴影/白黑电平</b>（NP3 格式层的行为）；<b>不含白平衡</b>，白平衡是 Recipe 的"建议设置"由用户另设；单色档另有滤镜效果与调色（ sepia / 青蓝 …）</td></tr>
+  <tr><td>生效位置</td><td>JPEG / HEIF：机内直出（含实时取景预览）；RAW(NEF)：写入 MakerNote 元数据（<code>PictureControlName</code> / <code>PictureControlBase</code> / 各滑块值），NX Studio 可读取并作为起点，Lightroom / Capture One 完全忽略</td></tr>
+  <tr><td>色彩管线</td><td>RAW 线性数据 → 基础 Tonal Response Curve（固件内，不在 NP3 里，0x24 偏移的 base 字段选择）→ sRGB 1/2.4 伽马 → PC 参数与 1D 曲线（257 项 LUT）</td></tr>
+  <tr><td>机型门槛</td><td>Flexible Color / NP3：Z6III、Z5II、Z50II、Zf(≥FW2.00)、ZR、Z8(≥FW3.00)、Z9(≥FW5.30)；<b>其余 Z 机型不支持 Flexible Color</b>（但仍支持经典 NCP/NP2 自定义优化校准与 20 档创意优化校准）</td></tr>
+  <tr><td>与"滤镜/预设"区别</td><td>胶片模拟、Lightroom 预设是<b>后期</b>套用；Imaging Recipe 是<b>机内</b>套用，拍摄前就能在取景里看到结果</td></tr>
+</table>
+
+<!-- ============ 3 约束 ============ -->
+<h2>3 · 落到本项目：硬约束与可用抓手</h2>
+
+<table>
+  <tr><th>方向</th><th>结论</th><th>依据</th></tr>
+  <tr><td>PTP 写文件到 SD 卡</td><td><span class="tag bad">不可行</span></td><td>尼康相机侧限制，gphoto 维护者明确答复 "For Nikons uploading files is not possible"；存储信息显示 <code>access=2 Read-only with delete</code>。本项目逆向到的尼康操作码表也未见 SendObject 类写入操作</td></tr>
+  <tr><td>代理/中继云创同步</td><td><span class="tag bad">不可行</span></td><td>绑定发生在机身网络菜单 + 尼康账号，无公开接口；且与 App 的 PTP 会话互斥</td></tr>
+  <tr><td>远程切换已注册配方</td><td><span class="tag ok">可行（现成）</span></td><td><code>0xD200</code> 优化校准：Z6 II 实测 desc 37 值，含 <code>0x0001~0x0008</code>、<code>0x0065~0x0078</code>(101~120 创意档)、<code>0x00C9~0x00D1</code>(201~209，推断 C-1…C-9)；Wi-Fi/USB 双通道写入均 rc=0x2001 且读回一致</td></tr>
+  <tr><td>写入 PC 细粒度参数（锐化/对比/饱和/色相/清晰度/色彩混合/分级）</td><td><span class="tag bad">Z6 II 无属性</span></td><td>本项目 339 属性普查（<span class="src">doc/参考/props_parsed.tsv</span>）中没有任何对应属性 —— 即"远程造配方"这条路在协议层没入口</td></tr>
+  <tr><td>写入 Recipe 建议设置（白平衡/微调/EV/D-Lighting）</td><td><span class="tag ok">可行</span></td><td><code>0x5005</code> 白平衡、<code>0xD01A/0xD01C/0xD01D</code> 白平衡微调（晴天/阴天/阴影）、<code>0x5010</code> 曝光补偿、<code>0xD14E</code> 动态 D-Lighting —— 遥控页已接入或部分接入</td></tr>
+  <tr><td>读回照片用了哪个配方</td><td><span class="tag ok">可行</span></td><td>NEF/JPEG 的 MakerNote 里有 <code>PictureControlName</code> / <code>PictureControlBase</code>（ExifTool 的 Nikon::PictureControl 表），App 侧可用既有 EXIF 解析扩展</td></tr>
+  <tr><td>手机端复现观感</td><td><span class="tag warn">近似可行</span></td><td>需要自己实现尼康的色彩管线（基础 TRC 曲线未公开、需逆向），只能做到"风格近似"，不是逐像素一致</td></tr>
+  <tr><td>待实测项</td><td><span class="tag info">待办</span></td><td>在支持 Flexible Color 的机身（Z6III/Zf）上跑一次 App 的属性普查，确认 <code>0xD200</code> 是否新增"云配方"枚举段、是否出现新的 PC 细粒度属性</td></tr>
+</table>
+
+<!-- ============ 4 方案 ============ -->
+<h2>4 · 候选方案</h2>
+
+<!-- 方案 A -->
+<div class="scheme">
+  <div class="hd"><span class="no">方案 A</span><h3>机身槽位切换 + 配方索引（最小可行）</h3><span class="tag ok">P0 推荐</span></div>
+  <p class="sub">App 不碰配方内容，只做"选择"：把遥控页优化校准胶囊扩到自定义槽位 201~209，并记住每个槽位用户自己起的名字。</p>
+  <div class="grid2">
+    <div>
+      <h4>要点</h4>
+      <ul>
+        <li><code>0xD200</code> 枚举增加 201~209 段（读 desc 决定渲染几个），命名「自定义 C-1…C-9」并允许用户重命名（App 本地存档，按机身序列号绑定）</li>
+        <li>连接后读一次当前值；若机身槽位为空则灰置并提示"该槽位未注册配方"</li>
+        <li>可选增强：连 NEF 的 <code>PictureControlName</code> 一起读，网格可"按配方分组/筛选"</li>
+      </ul>
+      <h4>所需技术能力</h4>
+      <p class="small">① 现有属性读写链路（0x1015/0x1016 双通道）；② enum desc 解析与静态兜底表（项目已有机制）；③ 轻量本地存储（DataStore/JSON）。<b>无新依赖、无新协议、无新权限。</b></p>
+    </div>
+    <div>
+      <h4>开源/参考资料</h4>
+      <table>
+        <tr><td><b>libgphoto2</b> + 本项目 <code>UsbPtpSession.kt</code></td><td><span class="tag mute">已集成</span></td></tr>
+        <tr><td><span class="src">doc/参考/ykt/data/ptp_properties.csv</span>（影控台逆向属性字典）</td><td><span class="tag mute">项目内</span></td></tr>
+        <tr><td><span class="src">doc/参考/props_parsed.tsv</span>（Z6 II 339 属性普查）</td><td><span class="tag mute">项目内</span></td></tr>
+        <tr><td>ExifTool Nikon::PictureControl 标签表（读回验证用）</td><td><span class="tag mute">文档</span></td></tr>
+        <tr><td>darkgrade/darkgrade（TS 相机控制库，libgphoto2 封装，可作属性读写参考）</td><td><span class="tag mute">参考</span></td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="panel tight"><h4 style="color:var(--good)">优点</h4>
+      <ul class="small"><li>工作量最小（约 1 个面板扩展 + 存储），风险几乎为零</li><li>机内直出，效果与官方云创 100% 一致（本来就是同一个机身功能）</li><li>双通道都已实证可写，不需要再踩协议坑</li><li>对 Z6 II 也完全可用（自定义槽位与创意档都在）</li></ul></div>
+    <div class="panel tight"><h4 style="color:var(--bad)">缺点</h4>
+      <ul class="small"><li>App 不产生价值增量——配方怎么进机身还得用户自己走云创/读卡器</li><li>201~209 的语义是推断的，需在机身菜单核对一次</li><li>配方名 App 读不到（机身不通过属性暴露名称），只能用户手输</li></ul></div>
+  </div>
+  <p class="small"><b>适用场景：</b>作为所有后续方案的地基。任何"让用户选配方"的功能最终都要落在这一步。</p>
+</div>
+
+<!-- 方案 B -->
+<div class="scheme">
+  <div class="hd"><span class="no">方案 B</span><h3>离线配方管理器（NP3/NP2/NCP 解析 · 编辑 · 导出 + 拷卡引导）</h3><span class="tag info">P1 推荐</span></div>
+  <p class="sub">App 变成"配方文具"：导入社区/自制的 NP3，查看 44 个参数，改名，批量导出为 <code>PICCONxx.NP3</code>，并给出"存到 NIKON/CUSTOMPC → 机身复制到照相机"的图文引导。写入 SD 卡走系统 SAF（OTG 读卡器），不经过相机。</p>
+  <div class="grid2">
+    <div>
+      <h4>要点</h4>
+      <ul>
+        <li>纯 Kotlin 实现 NP3 解析/序列化（社区已有完整 TS 实现可直接翻译，二进制结构公开）</li>
+        <li>只读浏览 + 有限编辑（改名、整体强度、色调曲线点）；写入时保留原始字节，避免"改动即失真"</li>
+        <li>导出用 SAF 让用户选 SD 卡的 <code>NIKON</code> 文件夹（Android 不允许直接授权卡根目录），自动编号不覆盖</li>
+        <li>与方案 A 联动：导出后提示"回机身注册到 C-x，然后 App 可直接切换"</li>
+      </ul>
+      <h4>所需技术能力</h4>
+      <p class="small">① 二进制格式逆向成果的 Kotlin 移植（大端、记录式、滑块值 = 值 + 0x80 编码）；② SAF / USB OTG 存储访问；③ 曲线编辑 UI（Canvas + 样条）；④ 参数预览渲染（可选，见方案 D）。</p>
+    </div>
+    <div>
+      <h4>开源资源</h4>
+      <table>
+        <tr><td><b>ssssota/nikon-flexible-color-picture-control</b> — NP3 读写，零依赖 TypeScript，含锐化/清晰度/曲线/对比度/高光/阴影/白黑电平/饱和度/Color Blender/Color Grading</td><td><span class="tag ok">MIT</span></td></tr>
+        <tr><td><b>MJ-best/np3-lab</b> — Electron 桌面/网页/Android 实验版；SD 卡 <code>NIKON/CUSTOMPC</code> 读写、99 槽管理、260+ 社区配方、WebGL2 近似预览（<code>src/render/</code>）</td><td><span class="tag ok">MIT</span></td></tr>
+        <tr><td><b>krafta-visio/Nikon-Flexible-Color-Creator</b> — NP3 编辑 + Lightroom/ACR XMP ↔ NP3 互转 + LUT 管理（ssssota 派生）</td><td><span class="tag warn">派生自 MIT，仓库未标 LICENSE，需确认</span></td></tr>
+        <tr><td><b>horshack-dpreview/NikonPictureControlsDev</b> — Picture Control 原理长文 + <code>dumpncp.pl</code> + LUT 计算表格（含 TRC/伽马/线性空间换算）</td><td><span class="tag mute">文档/脚本</span></td></tr>
+        <tr><td>monochrome.sutic.nu《Nikon Custom Picture Controls》— <b>NCP 二进制格式完整 spec</b>（ProfileData / CurveData / BaseProfile）+ <code>recomputeLut()</code> / NaturalSpline 还原算法</td><td><span class="tag mute">文章</span></td></tr>
+        <tr><td>配方素材：shouryan01/Nikon-Recipes（186 个）、Timor88/NikonNP3、SerbanJPG、r/NikonFlexibleColor</td><td><span class="tag bad">版权归 Nikon/创作者，勿内置再分发</span></td></tr>
+        <tr><td>nikonpc.com — 第三方网页版 PC 编辑器（闭源，纯交互参考）</td><td><span class="tag mute">闭源</span></td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="panel tight"><h4 style="color:var(--good)">优点</h4>
+      <ul class="small"><li>真正解决用户痛点（拷卡这件事很烦，且卡上可放 99 个、机身只装 9 个，天然需要管理）</li><li>不碰协议红线，纯文件层，离线可用</li><li>MIT 参考实现齐全，移植工作量主要是翻译而非逆向</li><li>顺带产出"配方参数查看器"，是方案 D 的输入</li></ul></div>
+    <div class="panel tight"><h4 style="color:var(--bad)">缺点</h4>
+      <ul class="small"><li>拷卡仍需用户拔卡或用 OTG 读卡器，链路断一下</li><li>Z6 II 上只支持 NCP/NP2 经典参数，Flexible Color 的 44 参数用不上（功能要按机型降级）</li><li>素材版权敏感：社区配方多为创作者作品，App 只能做"导入用户自己的文件"，不能内置分发</li><li>NP3 格式细节（如"用曲线则丢影调参数"）需在 UI 上明确告知，否则用户以为丢了数据</li></ul></div>
+  </div>
+  <p class="small"><b>适用场景：</b>目标机型含 Z6III/Zf/Z5II/Z50II/Z8/Z9 的用户；App 定位从"传照片"延伸到"管风格"。</p>
+</div>
+
+<!-- 方案 C -->
+<div class="scheme">
+  <div class="hd"><span class="no">方案 C</span><h3>参数近似复现（老机型友好，不需要 NP3）</h3><span class="tag mute">备选</span></div>
+  <p class="sub">把 Recipe 拆成"App 能写的属性"：优化校准基础档/创意档（0xD200）+ 白平衡（0x5005）+ 白平衡微调（0xD01A 等）+ 曝光补偿（0x5010）+ D-Lighting（0xD14E），打包成一个「配方建议包」一键下发到机身。</p>
+  <div class="grid2">
+    <div>
+      <h4>要点</h4>
+      <ul>
+        <li>配方库是 <b>JSON 参数包</b>而不是 NP3，天生跨机型（Z6 II 也能用）</li>
+        <li>写入前逐个校验 desc 是否在枚举内，不在就跳过并在结果里说明</li>
+        <li>白平衡用「阴天 A0.5 M1.0」这类 Recipe 常见写法时，映射到 <code>0x5005 = 32784</code> + <code>0xD01C</code> 微调</li>
+      </ul>
+      <h4>所需技术能力</h4>
+      <p class="small">① 现有属性面板机制复用（ParamCapsule / WheelCapsule）；② 参数包 schema 与导入（分享链接/二维码）；③ 写后读回校验链（项目已有）。</p>
+    </div>
+    <div>
+      <h4>开源/参考资料</h4>
+      <table>
+        <tr><td><span class="src">doc/参考/props_parsed.tsv</span> + 影控台属性字典（确定哪些能写）</td><td><span class="tag mute">项目内</span></td></tr>
+        <tr><td>本项目 R9/R9.2 参数面板实现（<code>RemoteScreen.kt</code>、<code>MainViewModel.kt</code>）</td><td><span class="tag mute">项目内</span></td></tr>
+        <tr><td>shouryan01/Nikon-Recipes 等社区配方（人工抄录其"建议设置"部分）</td><td><span class="tag warn">版权注意</span></td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="panel tight"><h4 style="color:var(--good)">优点</h4>
+      <ul class="small"><li>对 Z6 II 等不支持 Flexible Color 的机型也能"用上云创同款的思路"</li><li>全部落在已实证可写的属性上，零协议风险</li><li>配方包是纯数据，可分享、可版本化、可离线</li></ul></div>
+    <div class="panel tight"><h4 style="color:var(--bad)">缺点</h4>
+      <ul class="small"><li><b>只是近似</b>：Flexible Color 的灵魂（色彩混合器 8 色、三区色彩分级、色调曲线）在老机身上没有对应旋钮，观感差距明显</li><li>配方包需要人工/半自动制作，维护成本高</li><li>用户容易误以为"装了滤镜"，实际只是几个基础设置</li></ul></div>
+  </div>
+  <p class="small"><b>适用场景：</b>Z6 II / Z5 / Z6 / Z7 等老机型用户；或作为方案 B 的降级分支（机型不支持时自动切到参数包）。</p>
+</div>
+
+<!-- 方案 D -->
+<div class="scheme">
+  <div class="hd"><span class="no">方案 D</span><h3>手机端后期渲染（NP3 → LUT，套用到 JPEG / NEF）</h3><span class="tag warn">P2 · 投入最大</span></div>
+  <p class="sub">在手机上复现尼康色彩管线：解析 NP3 的 44 参数 → 合成一条 3D LUT（或 1D 曲线 + 色彩矩阵 + 分区调色）→ 对已下载的 JPEG 直接套用、对 NEF 先 LibRaw 解码再套用，导出到相册。</p>
+  <div class="grid2">
+    <div>
+      <h4>要点</h4>
+      <ul>
+        <li>两级实现：<b>保守版</b>只做"色调曲线 + 饱和度 + 色相 + 三区分级的近似"；<b>完整版</b>再补基础 TRC（需自行标定，尼康未公开）</li>
+        <li>JPEG 路径很短（下载即可用）；NEF 路径要接 LibRaw + 色彩管理，内存与耗时都要认真设计（6000×4000 全幅）</li>
+        <li>渲染后端：预览走 GPU（AGSL/RuntimeShader 或 OpenGL ES 3.0），导出走 GPU，老设备回退 CPU 三线性</li>
+        <li>验收要定量化：拍摄色卡/标准场景，机身直出 vs App 渲染比 ΔE，先定阈值再上线</li>
+      </ul>
+      <h4>所需技术能力</h4>
+      <p class="small">① 色彩科学（线性光 ↔ sRGB 1/2.4、色相分区蒙版、三区混合、 gamut 处理）；② GPU 着色（AGSL 或 GLES3 3D 纹理/2D 图集三线性）；③ NDK/CMake（LibRaw、可选 lcms2）；④ 大图内存管理（分块 / Hardware Bitmap / RGBA_F16）。</p>
+    </div>
+    <div>
+      <h4>开源资源</h4>
+      <table>
+        <tr><td><b>bjzhou/PhotonCamera</b> — Kotlin + Compose，导入 .cube/.png(Hald)/.xmp，实时 shader LUT 预览与连拍套用</td><td><span class="tag ok">Apache-2.0</span></td></tr>
+        <tr><td><b>HandsomeNPC/Lut2Photo-Android</b> — OpenGL ES 3.0 3D LUT（4000×6000 约 0.8s）+ 纯 Kotlin CPU 三线性回退，NDK 内存管理、批量处理</td><td><span class="tag warn">许可见仓库</span></td></tr>
+        <tr><td>Android <b>AGSL / RuntimeShader + RenderEffect</b>（API 33+，最简 GPU 路径）</td><td><span class="tag mute">平台 API</span></td></tr>
+        <tr><td>RenderScript <code>ScriptIntrinsic3DLUT</code>（API 31 起废弃）</td><td><span class="tag bad">不要用</span></td></tr>
+        <tr><td><b>LibRaw</b>（NEF 解码，LGPL-2.1 / CDDL 双许可）、<b>dburckh/AndroidLibRaw</b>（CMake+NDK 封装，API 24+，JitPack 分发）、<b>Hexilee/rsraw</b>（Rust 绑定，MIT）</td><td><span class="tag ok">可用</span></td></tr>
+        <tr><td><b>devcxl/PhotoSync</b> — USB PTP 直连 + LibRaw + lcms2 的完整 Android 工程参考（Kotlin/JNI/CMake 结构可直接借鉴）</td><td><span class="tag mute">架构参考</span></td></tr>
+        <tr><td>Nielk74/ricoh-gr3-android <code>research/FILM_EMULATION.md</code> — 胶片模拟管线调研：AGSL / OpenGL / CPU 三路径选型与取舍，几乎可照搬决策框架</td><td><span class="tag mute">调研文档</span></td></tr>
+        <tr><td>FFmpeg <code>lut3d</code>（批量离线处理，可选）</td><td><span class="tag warn">LGPL/GPL 视编译配置</span></td></tr>
+        <tr><td>lcms2（色彩管理，MIT）</td><td><span class="tag ok">MIT</span></td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="panel tight"><h4 style="color:var(--good)">优点</h4>
+      <ul class="small"><li><b>唯一能覆盖全部机型（含 Z6 II）的路径</b>，也是唯一能让"没有云创的相机"用上同款观感的路径</li><li>与 App 现有的下载/预览/导出链路天然衔接（下载完即可套用）</li><li>做得好就是 App 的差异化卖点；还能反向支持"用户自带 .cube"</li></ul></div>
+    <div class="panel tight"><h4 style="color:var(--bad)">缺点</h4>
+      <ul class="small"><li>保真度是硬伤：基础 TRC 在固件里未公开，社区实现都是近似；宣称"同款"会有预期落差</li><li>工程量大：色彩管线 + GPU/NDK + 大图内存，是本项目目前最大的一块新增复杂度</li><li>NEF 解码耗时长（单张数秒级），批量体验要做异步队列与进度</li><li>LibRaw 许可（LGPL-2.1 或 CDDL）与分发方式需合规评估</li></ul></div>
+  </div>
+  <p class="small"><b>适用场景：</b>App 想从"传输工具"升级为"拍摄伴侣"；用户群里有大量老机型；愿意接受"近似"而非"一致"。</p>
+</div>
+
+<!-- 方案 E -->
+<div class="scheme">
+  <div class="hd"><span class="no">方案 E</span><h3>生态互转桥（NP3 ↔ .cube / XMP / Lightroom 预设）</h3><span class="tag mute">可叠加</span></div>
+  <p class="sub">不追求在 App 里还原观感，而是把尼康配方翻译成通用资产：NP3 → .cube LUT / .xmp 预设，供手机端任意 App、桌面 Lightroom/ACR 使用；反向也支持（用户的 LUT / XMP → NP3，写进机身）。</p>
+  <div class="grid2">
+    <div>
+      <h4>要点</h4>
+      <ul>
+        <li>正向：NP3 参数 → 生成 33³ 或 64³ cube（需 B 的解析 + D 的色彩模型，但只做离线导出，不做实时预览，工程量小一档）</li>
+        <li>反向：XMP/LR 预设 → NP3（社区已有 web 实现，说明映射关系可算）</li>
+        <li>导出物可以"配方名.cube"存到下载目录，用户爱给谁给谁</li>
+      </ul>
+      <h4>所需技术能力</h4>
+      <p class="small">① NP3 解析（同方案 B）；② cube 文件格式与三线性采样（纯 Kotlin 可写）；③ XMP 结构（可选）；④ 不做 GPU 实时预览，可在后台线程生成。</p>
+    </div>
+    <div>
+      <h4>开源资源</h4>
+      <table>
+        <tr><td><b>krafta-visio/Nikon-Flexible-Color-Creator</b> — 已实现 XMP(LR/ACR) ↔ NP3 与 LUT 管理，是最直接的映射参考</td><td><span class="tag warn">许可需确认</span></td></tr>
+        <tr><td>ssssota/nikon-flexible-color-picture-control（解析底座）</td><td><span class="tag ok">MIT</span></td></tr>
+        <tr><td>darktable / RawTherapee 的 HaldCLUT 与 film-simulation LUT 集（格式与工作流参考）</td><td><span class="tag mute">GPL 工具 / CC0 LUT</span></td></tr>
+        <tr><td>bjzhou/PhotonCamera（.cube/.xmp 导入侧，验证导出物可用）</td><td><span class="tag ok">Apache-2.0</span></td></tr>
+        <tr><td>ExifTool（XMP 读写与验证）</td><td><span class="tag mute">Perl 许可</span></td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="panel tight"><h4 style="color:var(--good)">优点</h4>
+      <ul class="small"><li>工程量比 D 小很多，产出却是通用资产，用户感知强</li><li>绕开"必须还原尼康引擎"的死结：我不管准不准，我把参数翻译成你能用的 LUT</li><li>可作为 B 的增值模块，随 B 一起交付</li></ul></div>
+    <div class="panel tight"><h4 style="color:var(--bad)">缺点</h4>
+      <ul class="small"><li>精度问题依然存在（TRC 未公开），只是把它外包给了用户</li><li>反向（XMP→NP3）语义损失大，容易产生"看起来不对"的投诉</li><li>产出物离开了 App，闭环弱</li></ul></div>
+  </div>
+  <p class="small"><b>适用场景：</b>用户同时用手机 App + 桌面后期；想让配方库"活起来"而不是锁在机身里。</p>
+</div>
+
+<!-- 方案 F -->
+<div class="scheme">
+  <div class="hd"><span class="no">方案 F</span><h3>云创协议代理 / 账号中继 <span class="tag bad">排除项</span></h3></div>
+  <p class="sub">设想：App 代用户登录尼康云创，抓取配方后直接推给相机，绕开机身网络菜单。</p>
+  <div class="callout bad">
+    <p><b>结论：不做。</b>三条理由：① 相机 ↔ 云创的绑定与推送发生在机身固件 + 尼康账号体系内，没有公开接口，第三方实现只能靠逆向私有协议；② 相机处于云创会话时无法同时作为 PTP 远程终端，与 App 主链路<b>物理互斥</b>；③ 涉及账号凭据与私有服务，合规风险高。<br>
+    社区至今没有开源实现，也侧面说明这条路没人走通。需求若真是"不想手动同步"，正解是方案 B（离线拷卡）而不是在这条路上挖。</p>
+  </div>
+  <p class="small"><b>可参考的替代物：</b>尼康官方《Z6III 在线手册 · 优化校准》关于「云优化校准 / 添加云优化校准文件」的说明，用于在 App 里写清"为什么必须走机身菜单"。</p>
+</div>
+
+<!-- ============ 5 总表 ============ -->
+<h2>5 · 方案对比总表</h2>
+<table>
+  <tr>
+    <th>方案</th><th>一句话</th><th>机内直出</th><th>机型要求</th><th>新增技术栈</th><th>工作量</th><th>保真度</th><th>主要风险</th><th>Z6 II 可用</th>
+  </tr>
+  <tr>
+    <td><b>A 槽位切换</b></td>
+    <td>App 远程切换机内已注册配方</td>
+    <td><span class="tag ok">是</span></td>
+    <td>全部（有自定义槽即可）</td>
+    <td>无</td>
+    <td><span class="tag ok">小</span></td>
+    <td>100%（就是机身功能）</td>
+    <td>201~209 语义待机身核对</td>
+    <td><span class="tag ok">是</span></td>
+  </tr>
+  <tr>
+    <td><b>B 配方管理器</b></td>
+    <td>解析/编辑/导出 NP3 + 拷卡引导</td>
+    <td><span class="tag ok">是</span>（经拷卡注册后）</td>
+    <td>NP3 需 Flexible Color 机型；NCP/NP2 全系</td>
+    <td>NP3 二进制解析、SAF/OTG</td>
+    <td><span class="tag warn">中</span></td>
+    <td>100%（同 A）</td>
+    <td>素材版权；机型降级逻辑</td>
+    <td><span class="tag warn">部分（仅 NCP/NP2）</span></td>
+  </tr>
+  <tr>
+    <td><b>C 参数近似</b></td>
+    <td>用可写属性拼出"配方建议包"</td>
+    <td><span class="tag ok">是</span></td>
+    <td>全部</td>
+    <td>无（复用参数面板）</td>
+    <td><span class="tag ok">小</span></td>
+    <td><span class="tag bad">低</span>（缺色彩混合/分级）</td>
+    <td>观感落差被当成"滤镜无效"</td>
+    <td><span class="tag ok">是</span></td>
+  </tr>
+  <tr>
+    <td><b>D 手机端渲染</b></td>
+    <td>NP3→LUT，套 JPEG / NEF</td>
+    <td><span class="tag bad">否</span>（后期）</td>
+    <td>全部</td>
+    <td>色彩管线、AGSL/GLES3、LibRaw NDK</td>
+    <td><span class="tag bad">大</span></td>
+    <td><span class="tag warn">中（近似）</span></td>
+    <td>TRC 未公开；NDK/内存/许可</td>
+    <td><span class="tag ok">是</span></td>
+  </tr>
+  <tr>
+    <td><b>E 生态互转</b></td>
+    <td>NP3 ↔ cube / XMP 通用资产</td>
+    <td><span class="tag ok">是</span>（导出 NP3 后）</td>
+    <td>导出 NP3 需新机型；cube 通用</td>
+    <td>NP3 解析 + cube 生成</td>
+    <td><span class="tag warn">中</span></td>
+    <td><span class="tag warn">中（近似）</span></td>
+    <td>精度外包给用户，预期管理</td>
+    <td><span class="tag warn">部分</span></td>
+  </tr>
+  <tr>
+    <td><b>F 云创代理</b></td>
+    <td>App 代替机身同步云创</td>
+    <td>—</td>
+    <td>—</td>
+    <td>私有协议逆向 + 账号</td>
+    <td><span class="tag bad">不可估</span></td>
+    <td>—</td>
+    <td><span class="tag bad">协议互斥 + 合规</span></td>
+    <td><span class="tag bad">否</span></td>
+  </tr>
+</table>
+
+<h3>组合建议</h3>
+<div class="panel">
+  <ul>
+    <li><b>保守组合（推荐起步）：A + C</b> —— 全部落在已实证属性上，两周内可交付，覆盖 Z6 II 全部用户。</li>
+    <li><b>完整组合：A + B（+E）→ D</b> —— B/A 先把"机内直出"这条最正确的路打通，E 顺带产出通用资产，D 最后补老机型与后期场景。</li>
+    <li><b>不建议单独上 D</b> —— 没有 A/B 打底时，D 只是一条"效果还不准的滤镜"，用户会拿它跟机身直出比，先输一局。</li>
+  </ul>
+</div>
+
+<!-- ============ 6 路线 ============ -->
+<h2>6 · 落地路线与验证清单</h2>
+<table>
+  <tr><th>阶段</th><th>任务</th><th>验收标准</th><th>依赖</th></tr>
+  <tr><td>P0-1</td><td>机身菜单核对 <code>0xD200</code> 的 201~209 是否对应 C-1…C-9（注册 2 个自定义 PC 后逐个写入并看机身显示）</td><td>写入 201 后机身「设定优化校准」显示的就是 C-1</td><td>相机 + 一张卡</td></tr>
+  <tr><td>P0-2</td><td>遥控页优化校准胶囊扩 201~209，支持用户重命名并按机身序列号记忆</td><td>双通道写入 rc=0x2001、读回一致；空槽灰置并说明</td><td>P0-1</td></tr>
+  <tr><td>P0-3</td><td>（可选）读 NEF/JPEG 的 <code>PictureControlName</code>，网格支持按配方筛选</td><td>与机身/尼康工坊显示的配方名一致</td><td>EXIF 解析扩展</td></tr>
+  <tr><td>P1-1</td><td>Kotlin 版 NP3 解析器（对齐 ssssota 的字段表），先只读</td><td>对 NX Studio 导出的 NP3 与社区 NP3 各解析 10 个，字段无异常</td><td>—</td></tr>
+  <tr><td>P1-2</td><td>序列化回写 + 字节级比对（改一个字段后重新导出，用解析器回读）</td><td>不改字段时导出字节与原文件一致</td><td>P1-1</td></tr>
+  <tr><td>P1-3</td><td>SAF 导出到 <code>NIKON/CUSTOMPC</code>（自动编号、不覆盖）+ 拷卡引导页</td><td>按引导走完，机身能「复制到照相机」成功</td><td>一台 Flexible Color 机型</td></tr>
+  <tr><td>P2-1</td><td>色彩管线原型：先看能不能复现一条已知曲线（用 horshack 的 TRC/伽马换算核对）</td><td>标准 NP3 渲染结果与社区 WebGL 预览肉眼一致</td><td>MJ-best/np3-lab 的 <code>src/render</code></td></tr>
+  <tr><td>P2-2</td><td>JPEG 套用（GPU 预览 + 导出），再评估是否接 NEF/LibRaw</td><td>6000×4000 JPEG 单张 &lt;1s（GPU）；ΔE 阈值先定后测</td><td>P2-1</td></tr>
+  <tr><td>普查待办</td><td>在 Z6III/Zf 上跑一次 App 属性普查（<code>--ez census true</code>），看 <code>0xD200</code> 是否新增"云配方"枚举、是否出现 PC 细粒度属性</td><td>产出与 <span class="src">props_parsed.tsv</span> 同格式的属性表</td><td>借机/换机</td></tr>
+</table>
+
+<!-- ============ 7 风险 ============ -->
+<h2>7 · 风险与合规</h2>
+<div class="grid2">
+  <div class="panel">
+    <h4>技术风险</h4>
+    <ul class="small">
+      <li><b>保真度</b>：Flexible Color 的基础 TRC 曲线在固件内、尼康未公开，任何第三方渲染都是近似。对外文案不要写"100% 还原"。</li>
+      <li><b>机型分叉</b>：NP3 只在新机型生效，App 必须做机型能力判断并降级（否则用户导入了却装不进去）。</li>
+      <li><b>写卡可变性</b>：卡必须先在兼容机身格式化过，机身才认 <code>NIKON/CUSTOMPC</code>；且只认主插槽。</li>
+      <li><b>NDK 体量</b>：LibRaw 会显著增大 APK 与构建复杂度（CMake、16KB 页对齐）；本项目已有一套 gphoto2 JNI，可复用构建经验。</li>
+      <li><b>协议侧别踩坑</b>：新增属性写入前先确认"能否写回原值"（本项目已有教训：0xD130 HDR 写 0 返 0x201B）。</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h4>合规</h4>
+    <ul class="small">
+      <li><b>配方版权</b>：社区配方版权归 Nikon 与各创作者；多数素材仓库无许可证。App 只做"导入用户自己的文件 / 用户自行下载"，<b>不内置、不再分发</b>（np3-lab 就是这么做的，值得照抄）。</li>
+      <li><b>商标</b>：Nikon / Nikon Z / Zf / Picture Control 为尼康商标，UI 与商店文案需注明"非尼康官方"。</li>
+      <li><b>许可兼容</b>：LibRaw 为 LGPL-2.1 或 CDDL 二选一；PhotonCamera 为 Apache-2.0；lcms2 为 MIT；NP3 解析库为 MIT。引入前逐一核对分发方式（动态链接 / 源码开放）。</li>
+      <li><b>不逆向云服务</b>：只做文件格式层（已公开的社区逆向成果）与本地文件管理，不碰云创协议与账号。</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ============ 8 参考 ============ -->
+<h2>8 · 参考资源清单</h2>
+<table>
+  <tr><th>类别</th><th>资源</th><th>许可/性质</th></tr>
+  <tr><td>NP3 解析</td><td><span class="src">github.com/ssssota/nikon-flexible-color-picture-control</span></td><td>MIT</td></tr>
+  <tr><td>NP3 工具链</td><td><span class="src">github.com/MJ-best/np3-lab</span>（SD 卡管理 / 260+ 配方 / WebGL2 预览）</td><td>MIT</td></tr>
+  <tr><td>NP3 ↔ XMP</td><td><span class="src">github.com/krafta-visio/Nikon-Flexible-Color-Creator</span></td><td>派生自 MIT，需确认</td></tr>
+  <tr><td>PC 原理与 LUT 计算</td><td><span class="src">github.com/horshack-dpreview/NikonPictureControlsDev</span></td><td>文档 + Perl 脚本</td></tr>
+  <tr><td>NCP 格式 spec + LUT 还原</td><td><span class="src">monochrome.sutic.nu/2026/08/14/nikon-custom-picture-controls-recipes.html</span></td><td>文章（含 recomputeLut / NaturalSpline）</td></tr>
+  <tr><td>NP3 参数可视化</td><td>NP3 Studio（Rust + WASM，44 参数 / 曲线 / LUT 可视化，作者 RdWing）</td><td>仓库公开地址本次未确认，需再核</td></tr>
+  <tr><td>配方素材</td><td><span class="src">github.com/shouryan01/Nikon-Recipes</span>（186 个）、Timor88/NikonNP3、SerbanJPG</td><td>素材版权归创作者，勿再分发</td></tr>
+  <tr><td>Android LUT 渲染</td><td><span class="src">github.com/bjzhou/PhotonCamera</span>（cube/png/xmp，实时 shader）</td><td>Apache-2.0</td></tr>
+  <tr><td>Android 3D LUT 实现</td><td><span class="src">github.com/HandsomeNPC/Lut2Photo-Android</span>（GLES3 + CPU 回退）</td><td>见仓库</td></tr>
+  <tr><td>胶片模拟管线调研</td><td><span class="src">github.com/Nielk74/ricoh-gr3-android · research/FILM_EMULATION.md</span></td><td>调研文档（选型框架可照搬）</td></tr>
+  <tr><td>RAW 解码</td><td>LibRaw、<span class="src">github.com/dburckh/AndroidLibRaw</span>、<span class="src">github.com/Hexilee/rsraw</span></td><td>LGPL-2.1 / CDDL；rsraw MIT</td></tr>
+  <tr><td>PTP + RAW 工程参考</td><td><span class="src">github.com/devcxl/PhotoSync</span>（USB PTP + LibRaw + lcms2）</td><td>架构参考</td></tr>
+  <tr><td>相机控制库</td><td><span class="src">github.com/gphoto/libgphoto2</span>（本项目已集成）；darkgrade/darkgrade（TS 封装）</td><td>LGPL-2.1</td></tr>
+  <tr><td>元数据</td><td>ExifTool Nikon::PictureControl / PictureControl2 / PictureControl3 标签表</td><td>Perl 许可</td></tr>
+  <tr><td>官方说明</td><td>Nikon Z6III 在线手册「优化校准 / 管理优化校准 / 云优化校准」；尼康工坊「导入导出自定义优化校准文件」；各区尼康云创 FAQ（兼容机型列表）</td><td>官方文档</td></tr>
+</table>
+
+<p class="foot">
+  本文档由调研生成，用于方案选型讨论。所有"可行/不可行"结论以尼康官方文档、libgphoto2 维护者答复与本项目 Z6 II 真机普查为依据；标注 <span class="tag info">待办</span> 的条目需在支持 Flexible Color 的机身上实测后再定稿。
+</p>
+
+</div>
+</body>
+</html>

@@ -818,6 +818,8 @@ static int cmp_u32(const void *a, const void *b) {
 /* 0x62 = 视频（MOV/MP4）。2026-10-22 探针实测：录像后句柄段 0x62、出现在 0x9434 表里，
  * 但 0x1014 GetObjectInfo 对视频返 0x200A —— 文件名拿不到，只能靠时间戳表 + 合成名。 */
 #define HI_IS_MOV(hi) (((hi) & 0xff00u) == 0x6200u)
+/* 已知视频段：0x62 实测 MP4；0x5a 是"视频文件格式"切 MOV 后实测落到的段（见下方注释） */
+#define HI_IS_VIDSEG(hi) (((hi) & 0xff00u) == 0x6200u || ((hi) & 0xff00u) == 0x5a00u)
 JNIEXPORT jstring JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
     (void) clz;
@@ -925,8 +927,17 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
     for (int i = 0; i < nf; i++) {
         unsigned int h = files[i];
         unsigned int hi16 = (h >> 16) & 0xffff;
-        /* 只有 JPG/NEF 靠位段，其余一律 "VID"（视频，容器类型由上层读文件头定 MP4/MOV） */
-        const char *type = HI_IS_JPG(hi16) ? "JPG" : (HI_IS_NEF(hi16) ? "NEF" : "VID");
+        /* 三级判定（2026-10-24 修）：
+         *   ① 位段命中 JPG(0x2a) / NEF(0x0a) → 直接给类型
+         *   ② 位段命中已知视频段（0x62 / 0x5a）→ VID（MP4/MOV 由上层读 ftyp 定）
+         *   ③ 都不命中 → "IMG"（未知，**按图片处理**）
+         * ③ 的由来：句柄位段是**机型特定**的。Z5 实测照片全落在 0x09xx 段，旧逻辑一律判 VID
+         * → 2641 张照片全变"视频"，上层再读 ftyp 又失败被丢弃/残留成 mp4（用户报"照片全被识别成 mp4，
+         * 下载的也是 mp4"）。照片是主体，把照片误判成视频的代价远大于把少量视频当成图片，
+         * 所以未知段一律先当图片；视频的正确判定交给下载前读文件头（Kotlin 侧）兜底。 */
+        const char *type = HI_IS_JPG(hi16) ? "JPG"
+                         : HI_IS_NEF(hi16) ? "NEF"
+                         : HI_IS_VIDSEG(hi16) ? "VID" : "IMG";
         const char *stamp = "00000000-000000";
         for (int k = 0; k < nstamps; k++)
             if (stamps[k].handle == h) { stamp = stamps[k].stamp; break; }
@@ -936,12 +947,16 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
     }
     {   /* 类型分布（诊断：确认视频段已进列表）。
          * 注意必须在 free(files) 之前统计 —— 旧版放在 free 之后，属于 use-after-free。 */
-        int cj = 0, cn = 0, cv = 0;
+        int cj = 0, cn = 0, cv = 0, cu = 0;
         for (int i = 0; i < nf; i++) {
             unsigned int hi = (files[i] >> 16) & 0xffff;
-            if (HI_IS_JPG(hi)) cj++; else if (HI_IS_NEF(hi)) cn++; else cv++;
+            if (HI_IS_JPG(hi)) cj++;
+            else if (HI_IS_NEF(hi)) cn++;
+            else if (HI_IS_VIDSEG(hi)) cv++;
+            else cu++;
         }
-        LOGI("list: JPG=%d NEF=%d VID=%d", cj, cn, cv);
+        /* IMG(未知段) > 0 = 这台机型的句柄位段与本 App 的规律不符，类型只能靠下载前读文件头兜底 */
+        LOGI("list: JPG=%d NEF=%d VID=%d IMG(未知段)=%d", cj, cn, cv, cu);
     }
     free(stamps); free(files); free(queue);
     LOGI("list: 输出 %zu 字节", o);

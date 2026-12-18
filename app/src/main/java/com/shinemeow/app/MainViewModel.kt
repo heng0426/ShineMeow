@@ -2460,12 +2460,83 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *  - 读失败 → 按 MP4 兜底（别因为一次超时让整行消失）
      *  2026-10-22 实测：视频格式切 MOV 后新视频句柄落在 0x5a 段（并非常量 0x62），
      *  所以类型只能信文件头。 */
-    private fun probeContainerType(handle: Int): String {
+    /** 按文件头魔数判**真实类型**（JPG / NEF / MOV / MP4），判不出返回 null（保持原判）。
+     *  只读 12 字节即可；调用方传进来的块可以更长（预览线程的 128KB 直接复用）。
+     *  2026-10-24 起因：Z5 这类机型的句柄位段与本 App 的规律不符（照片落在 0x09xx），
+     *  native 三级判定只能区分「图片 vs 视频」，JPG/NEF 必须靠内容分辨。 */
+    private fun typeFromHead(head: ByteArray?): String? {
+        if (head == null || head.size < 12) return null
+        // JPEG：FF D8 FF
+        if (head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() && head[2] == 0xFF.toByte()) return "JPG"
+        // TIFF 容器（NEF 就是 TIFF）：小端 II*\0 / 大端 MM\0*
+        if ((head[0] == 0x49.toByte() && head[1] == 0x49.toByte() &&
+                head[2] == 0x2A.toByte() && head[3] == 0x00.toByte()) ||
+            (head[0] == 0x4D.toByte() && head[1] == 0x4D.toByte() &&
+                head[2] == 0x00.toByte() && head[3] == 0x2A.toByte())
+        ) return "NEF"
+        // MP4/MOV：offset 4 处 "ftyp"
+        if (head[4] == 'f'.code.toByte() && head[5] == 't'.code.toByte() &&
+            head[6] == 'y'.code.toByte() && head[7] == 'p'.code.toByte()
+        ) {
+            val brand = String(head, 8, 4, Charsets.US_ASCII)
+            return if (brand.startsWith("qt")) "MOV" else "MP4"
+        }
+        return null
+    }
+
+    /** 换扩展名（保持前缀与序号不变，只改后缀与 IMG_/VID_ 前缀） */
+    private fun renameForType(name: String, type: String): String {
+        val seq = name.substringAfterLast('_').substringBefore('.')
+        val stamp = name.substringAfter('_').substringBefore('_')
+        return when (type) {
+            "NEF" -> "IMG_${stamp}_$seq.nef"
+            "MOV" -> "VID_${stamp}_$seq.mov"
+            "MP4" -> "VID_${stamp}_$seq.mp4"
+            else -> "IMG_${stamp}_$seq.jpg"
+        }
+    }
+
+    /** 位段不可靠时（native 报 IMG）开启内容校验；由 listFilesInner 按比例置位 */
+    @Volatile private var needTypeVerify = false
+    /** 每次连接只自动跑一次类型诊断（断开时重置） */
+    @Volatile private var typeProbeDone = false
+    /** 预览线程打头部的计数（只打前若干个，够取证又不刷屏） */
+    @Volatile private var headDumpCount = 0
+
+    /** 就地把一行的类型改掉：文件名、索引、配对一起重建（下载名也跟着对） */
+    private fun applyRowType(row: PhotoRow, real: String) {
+        if (real == row.type) return
+        val idx = photoRows.indexOfFirst { it.handle == row.handle }
+        if (idx < 0) return
+        val newName = renameForType(row.name, real)
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            photoRows[idx] = PhotoRow(newName, row.handle, real, row.stamp, row.fileNo, row.sourceUri, row.sizeBytes)
+        }
+        rebuildRowIndex()
+        refreshPairRows()
+        AppLog.i("GPhoto2", "类型纠正 %08x: %s → %s（%s）".format(row.handle, row.type, real, newName))
+    }
+
+    /** 下载落盘（含类型定案）：先按内容纠正名字与 MIME，成功用**实际文件名**记已下载。
+     *  位段不可靠的机型上标记可能是错的（Z5 实测照片被标成 VID → 存成 .mp4 打不开），
+     *  下载本来就有完整字节在手，顺手定案零成本。 */
+    private fun saveItemChecked(item: QueueItem, buf: ByteArray): Boolean {
+        val realType = typeFromHead(buf) ?: item.type
+        val realName = if (realType == item.type) item.name else renameForType(item.name, realType)
+        if (realType != item.type)
+            AppLog.i("GPhoto2", "下载定案 %08x: %s → %s（%s）".format(item.handle, item.type, realType, realName))
+        val ok = savePhoto(realName, realType, buf, item.stamp)
+        if (ok) markDownloaded(realName)
+        return ok
+    }
+
+    private fun probeContainerType(handle: Int, quiet: Boolean = false): String {
         val head = try { readOff(handle, 0, 32) } catch (_: Throwable) { null } ?: return "MP4"
         if (head.size < 12) return "MP4"
         if (head[4] != 'f'.code.toByte() || head[5] != 't'.code.toByte() ||
             head[6] != 'y'.code.toByte() || head[7] != 'p'.code.toByte()) {
-            AppLog.i("GPhoto2", "视频容器 %08x 非 ftyp（首 8B=%s）→ 丢弃".format(
+            // quiet：给"未知段按图片"的批量校验用，避免 2641 条日志刷屏
+            if (!quiet) AppLog.i("GPhoto2", "视频容器 %08x 非 ftyp（首 8B=%s）→ 丢弃".format(
                 handle, head.take(8).joinToString(" ") { "%02x".format(it) }))
             return ""
         }
@@ -2501,13 +2572,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 视频容器判定要读文件头（每条约 50~100ms），限制探测数量防极端机型拖慢枚举；
         // 超出的按"不是视频"丢弃（宁可少几行，也不让列表卡住）。
         var vidProbed = 0
+        var imgRows = 0        // native 判不出类型的行数（位段与本 App 规律不符的机型）
         val parsed = rows.mapNotNull { row ->
             val p = row.split(':', limit = 4)
             if (p.size < 3) return@mapNotNull null
             val handle = p[0].toIntOrNull() ?: return@mapNotNull null
             val stamp = p[1]
             var type = p[2].uppercase()
-            if (type == "VID") {
+            if (type == "IMG") {
+                imgRows++
+                // 位段不可靠的机型（Z5 实测照片落在 0x09xx 未知段）：默认当图片，
+                // 但用同一份探测预算验一下是不是视频 —— 视频集中在新拍、位置靠前，32 次够用。
+                // 剩下的 JPG/NEF 之分交给预览线程按文件头纠正（needTypeVerify）。
+                type = if (vidProbed < 32) {
+                    vidProbed++
+                    val c = probeContainerType(handle, quiet = true)
+                    if (c.isEmpty()) "JPG" else c
+                } else "JPG"
+            } else if (type == "VID") {
                 // 超出探测预算的行按 MP4 兜底保留 —— 预算只限制网络读次数，绝不因此丢文件
                 type = if (vidProbed < 32) { vidProbed++; probeContainerType(handle) } else "MP4"
                 if (type.isEmpty()) return@mapNotNull null     // 不是 ftyp 容器 → 不是视频
@@ -2532,6 +2614,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .thenBy { if (it.type.equals("NEF", true)) 1 else 0 }   // 同张兜底：JPG 在 NEF 前
         )
         syncDownloadedNames()                          // 本地删除过的照片不再标记已下载
+        // 位段失效判定：超过一半的行 native 判不出类型（返回 IMG）→ 说明这台机型的句柄编码
+        // 与本 App 的规律不符，JPG/NEF 只能靠文件头分辨 → 开启预览线程里的内容校验
+        needTypeVerify = imgRows > 0 && imgRows * 2 >= parsed.size
+        if (needTypeVerify) {
+            AppLog.i("GPhoto2", "位段不可靠：$imgRows/${parsed.size} 行需按文件头判类型（JPG/NEF/视频）")
+            // 自动跑一次类型诊断（测试者没有 adb，数据只能靠导出日志带回来）：
+            // 0x1007 格式过滤是否可用 + 0x9434 表字段含义，决定能否做到"枚举即定类型"
+            if (!typeProbeDone) {
+                typeProbeDone = true
+                runTypeProbe()
+            }
+        }
         parsed.forEach { it.downloaded.value = it.name in downloadedNames.value }
         // 原子快照提交（与 appendNewObjects 同理：多步结构写须防并发交错产生重复）
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
@@ -4008,11 +4102,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (whole != null) {
                     System.arraycopy(whole, 0, buf, 0, minOf(whole.size, buf.size))
                     item.flushProgress(total)      // 终态前补一次 100%，避免停在 97% 直接跳完成
-                    if (savePhoto(item.name, item.type, buf, item.stamp)) {
+                    if (saveItemChecked(item, buf)) {
                         item.elapsedMs = System.currentTimeMillis() - startMs
                         item.status.value = QStatus.DONE
                         photoRows.firstOrNull { it.handle == item.handle }?.downloaded?.value = true
-                        markDownloaded(item.name)
                     } else {
                         item.status.value = QStatus.FAILED
                     }
@@ -4041,11 +4134,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 System.arraycopy(whole, 0, buf, 0, minOf(whole.size, buf.size))
             }
             item.flushProgress(total)
-            if (savePhoto(item.name, item.type, buf, item.stamp)) {
+            if (saveItemChecked(item, buf)) {
                 item.elapsedMs = System.currentTimeMillis() - startMs
                 item.status.value = QStatus.DONE
                 photoRows.firstOrNull { it.handle == item.handle }?.downloaded?.value = true
-                markDownloaded(item.name)
             } else {
                 item.status.value = QStatus.FAILED
             }
@@ -4095,11 +4187,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         item.flushProgress(total)
-        if (savePhoto(item.name, item.type, buf, item.stamp)) {
+        if (saveItemChecked(item, buf)) {
             item.elapsedMs = System.currentTimeMillis() - startMs
             item.status.value = QStatus.DONE
             photoRows.firstOrNull { it.handle == item.handle }?.downloaded?.value = true
-            markDownloaded(item.name)
         } else {
             item.status.value = QStatus.FAILED
         }
@@ -4736,6 +4827,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     GPhoto2Bridge.nativePreviewNative(row.handle, 0, 2 * CH)
                 }
                 if (usb != null) {
+                    // 位段不可靠的机型：USB 拿不到原文件头（GetThumb 给的是缩略图），
+                    // 改用 0x1014 的文件名后缀判真类型（与增量刷新同一套依据）
+                    if (needTypeVerify) {
+                        val t2 = synchronized(camMutex) { usb.objectInfoLine(row.handle) }
+                        val rt = t2?.split(':')?.getOrNull(2)?.uppercase()
+                        if (rt == "JPG" || rt == "NEF") applyRowType(row, rt)
+                    }
                     // USB：无偏移读能力 → GetThumb 直接取相机内嵌缩略图
                     val t = synchronized(camMutex) { usb.getThumb(row.handle) }
                     if (t != null) {
@@ -4745,6 +4843,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         AppLog.w("UsbPtp", "thumb: ${row.name} GetThumb 失败")
                     }
                 } else if (first != null) {
+                    // 位段不可靠的机型：头部已经在手上（前 128KB），顺手判真类型并纠正该行。
+                    // 前 24 行打前 16 字节 hex —— 类型判定有"物证"可查（FFD8=JPG / 4949|4D4D=NEF / ftyp=视频）
+                    if (needTypeVerify) {
+                        if (headDumpCount < 24) {
+                            headDumpCount++
+                            AppLog.i("TYPEPROBE", "head %08x: %s".format(
+                                row.handle, first.take(16).joinToString(" ") { "%02x".format(it) }
+                            ))
+                        }
+                        applyRowType(row, typeFromHead(first) ?: row.type)
+                    }
                     bmp = extractPreviewJpeg(first)
                     if (bmp == null) {
                         val range = tiffThumbRange(first)
@@ -5306,6 +5415,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 主动断开也要有主行文案：断联时卡片读的是 connFailMsg，不写会残留上一次的失败原因（或空白不显示）
         connFailMsg.value = "已断开连接，选择连接方式重新连接"
         clearReconnState()          // 撤掉可能残留的重连倒计时/“已用尽”副行
+        typeProbeDone = false       // 下次连接重新跑一次类型诊断
         showConnDetail.value = false
         pendingChannel.value = null
         AppLog.i("GPhoto2", "手动断开连接")
@@ -8613,6 +8723,97 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 小端 u32 读取（诊断解析用） */
+    private fun le32(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8) or
+            ((b[off + 2].toInt() and 0xFF) shl 16) or ((b[off + 3].toInt() and 0xFF) shl 24)
+
+    /** 诊断（只读）：抽样读 0x1014 ObjectInfo，打印真实 ObjectFormat 与句柄高 16 位。
+     *  用来判定"位段 → 类型"的映射在新机型上是否还成立（Z5 实测照片全被判成 VID）。
+     *  adb `--ez typeprobe true`，结果看 logcat「TYPEPROBE」。 */
+    fun runTypeProbe() {
+        Thread {
+            val table = try { GPhoto2Bridge.nativeStampTableNative() } catch (_: Throwable) { null }
+            val handles = table?.split('|')?.mapNotNull {
+                it.substringBefore(':').trim().toIntOrNull()
+            }.orEmpty()
+            if (handles.isEmpty()) {
+                AppLog.w("TYPEPROBE", "0x9434 表为空，无法取样")
+                return@Thread
+            }
+            // 每个句柄段取一个样本（段 = 高 16 位），再补几个同段连续样本
+            val bySeg = LinkedHashMap<Int, MutableList<Int>>()
+            for (h in handles) bySeg.getOrPut((h ushr 16) and 0xffff) { ArrayList() }.add(h)
+            val picks = ArrayList<Int>()
+            for ((_, list) in bySeg) picks.addAll(list.take(2))
+            AppLog.i("TYPEPROBE", "表 ${handles.size} 个句柄 · ${bySeg.size} 个段 · 取样 ${picks.size}")
+
+            // ── ① 0x1007 按格式过滤：PTP 标准允许 (存储, ObjectFormatCode, 父句柄)。
+            //    若各类 count 之和 ≈ 全量 → 这台相机支持一次拿一类句柄，
+            //    那就能像 Z6 II 一样"枚举即定类型"，无需逐对象读头。
+            try {
+                val sr = GPhoto2Bridge.nativeRawOpNative(0x1009, intArrayOf())
+                if (sr != null && sr.size >= 16) {
+                    val n = le32(sr, 8)
+                    val storage = le32(sr, 12)
+                    AppLog.i("TYPEPROBE", "存储数=$n storage=$storage")
+                    for (fmt in intArrayOf(0x3801, 0x3802, 0x300D, 0x300C, 0x3000, 0x0000)) {
+                        val r = GPhoto2Bridge.nativeRawOpNative(0x1007, intArrayOf(storage, fmt, 0))
+                        val c = if (r != null && r.size >= 12) le32(r, 8) else -1
+                        AppLog.i("TYPEPROBE", "0x1007 fmt=0x%04x → %d 个句柄".format(fmt, c))
+                    }
+                } else {
+                    AppLog.w("TYPEPROBE", "0x1009 GetStorageIDs 失败")
+                }
+            } catch (t: Throwable) {
+                AppLog.w("TYPEPROBE", "格式过滤探测失败", t)
+            }
+
+            // ── ② 0x9434 表第 2 个字段：代码一直当"保留字段"跳过。若它其实是文件大小/格式，
+            //    那么一次全表调用就能定类型（比逐对象快 2641 倍）。打印前 3 条原始 16 字节。
+            try {
+                val sr = GPhoto2Bridge.nativeRawOpNative(0x1009, intArrayOf())
+                val storage = if (sr != null && sr.size >= 16) le32(sr, 12) else 0
+                val tr = GPhoto2Bridge.nativeRawOpNative(0x9434, intArrayOf(storage, 0, 0))
+                if (tr != null && tr.size > 8 + 16) {
+                    val c = le32(tr, 8)
+                    AppLog.i("TYPEPROBE", "0x9434 全表 $c 条")
+                    for (i in 0 until minOf(3, c)) {
+                        val off = 8 + i * 16
+                        if (off + 16 > tr.size) break
+                        AppLog.i("TYPEPROBE", "9434 rec$i: " +
+                            (0 until 16).joinToString(" ") { "%02x".format(tr[off + it]) })
+                    }
+                }
+            } catch (t: Throwable) {
+                AppLog.w("TYPEPROBE", "0x9434 字段探测失败", t)
+            }
+
+            for (h in picks) {
+                val raw = try { GPhoto2Bridge.nativeRawOpNative(0x1014, intArrayOf(h)) } catch (_: Throwable) { null }
+                if (raw == null || raw.size < 8 + 56) {
+                    AppLog.w("TYPEPROBE", "h=0x%08x 读取失败".format(h))
+                    continue
+                }
+                // 返回 = [rc:le16][r:le16][len:le32][data...]；ObjectInfo 固定段 52B：
+                // StorageID(4) ObjectFormat(2) … Filename 从 data+52 起（u8 长度前缀）
+                val d = 8
+                val fmt = (raw[d + 4].toInt() and 0xFF) or ((raw[d + 5].toInt() and 0xFF) shl 8)
+                val size = (raw[d + 8].toInt() and 0xFF) or ((raw[d + 9].toInt() and 0xFF) shl 8) or
+                    ((raw[d + 10].toInt() and 0xFF) shl 16) or ((raw[d + 11].toInt() and 0xFF) shl 24)
+                val nameLen = if (raw.size > d + 52) raw[d + 52].toInt() and 0xFF else 0
+                val name = if (nameLen in 1..64 && raw.size >= d + 53 + nameLen)
+                    String(raw, d + 53, nameLen, Charsets.UTF_8) else "?"
+                AppLog.i(
+                    "TYPEPROBE",
+                    "h=0x%08x seg=0x%04x fmt=0x%04x size=%d name=%s".format(
+                        h, (h ushr 16) and 0xffff, fmt, size, name
+                    )
+                )
+            }
+        }.apply { name = "type-probe"; start() }
+    }
+
     /* ---------- 机身快门拍摄 → 自动刷新列表（2026-10-24 用户要求）----------
      * 实测（Z6 II / USB）：机身拍一张，事件轮询收到 **0x400D CaptureComplete**，p=0、**不带句柄**；
      * 而 App 自己拍摄收到的是 0x4002/0xC101 ObjectAdded（带句柄，走 waitForCaptureHandles）。
@@ -8836,7 +9037,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (rowByHandle.containsKey(handle)) return@mapNotNull null   // 双保险去重
             val stamp = p[1]
             var type = p[2].uppercase()
-            if (type == "VID") {
+            if (type == "IMG") {
+                // 未知段（见 nativeListNative 三级判定注释）：按图片，但先验一下是不是视频
+                val c = probeContainerType(handle, quiet = true)
+                type = if (c.isEmpty()) "JPG" else c
+            } else if (type == "VID") {
                 type = probeContainerType(handle)
                 if (type.isEmpty()) return@mapNotNull null
             }
