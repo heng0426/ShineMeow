@@ -1,9 +1,21 @@
 import icons.GenerateAppIconTask
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// 正式发布签名配置不入库：keystore.properties 与 .jks 均保存在本机与离线备份中
+val keystoreFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystoreFile.exists()) keystoreFile.reader(Charsets.UTF_8).use { load(it) }
+}
+val hasReleaseKey = keystoreFile.exists() &&
+    !keystoreProps.getProperty("storeFile").isNullOrBlank() &&
+    !keystoreProps.getProperty("storePassword").isNullOrBlank() &&
+    !keystoreProps.getProperty("keyAlias").isNullOrBlank() &&
+    !keystoreProps.getProperty("keyPassword").isNullOrBlank()
 
 android {
     namespace = "com.shinemeow.app"
@@ -44,29 +56,31 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // ===== 签名（release 自测用）=====
-    // release 复用本机 debug keystore（alias androiddebugkey，密码都是默认的 android）：
-    // 证书与 debug 包**完全一致**，所以 release 包能直接覆盖安装已装的 debug 包，
-    // prefs/缩略图缓存/已下载标记全部保留，不用卸载重装。
-    // ⚠️ 这只是"内部自测版"签名，不能对外发布（debug 证书人人都能生成）；
-    //    将来正式发布要换成自己的 keystore —— 换签名后必须先卸载旧包才能装。
+    // ===== 正式发布签名 =====
+    // keystore 与口令走仓库根目录 keystore.properties（已 gitignore，绝不入库）。
+    // 使用独立发布证书可长期平滑覆盖升级，不随本机 debug.keystore 变化；
+    // 缺失配置时不回退 debug 签名，仅告警并输出未签名包，防止调试签名包被误发。
     signingConfigs {
-        create("selfTest") {
-            // keystore 位置跟随 ANDROID_USER_HOME（本机已把 .android 迁到 D 盘）；
-            // 未设置该变量时回退到传统的 ~/.android。
-            val androidUserHome = System.getenv("ANDROID_USER_HOME")
-                ?.takeIf { it.isNotBlank() }
-                ?: (System.getProperty("user.home") + "/.android")
-            storeFile = file("$androidUserHome/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile").trim())
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias").trim()
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("selfTest")
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "[ShineMeow] 未找到完整的 keystore.properties，release 包将不签名；" +
+                        "请先配置 keystore.properties 与 shinemeow-release.jks 后再出包。",
+                )
+            }
             // 不开 R8：Compose + 大量 JNI 反射点（GPhoto2Bridge 的 native* 静态方法、
             // gphoto2 的 .so 回调）一旦被裁剪/改名的后果是"装机后连相机即崩"，
             // 而本项目 release 的主要收益只是关掉 debuggable 的那些运行时开销。

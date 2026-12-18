@@ -52,7 +52,8 @@
 .\gradlew.bat assembleDebug --console=plain
 .\gradlew.bat assembleRelease --console=plain
 
-# 覆盖装机（Release 复用 debug.keystore，可直接覆盖 Debug 不丢数据）
+# 覆盖装机（Release 使用根目录 keystore.properties 指定的正式发布证书；
+# 与 Debug 证书不同，从 Debug 或旧自测包切换需先卸载一次，同证书 Release 可直接覆盖升级）
 adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 

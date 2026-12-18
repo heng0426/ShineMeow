@@ -88,8 +88,16 @@ ShineMeow/
 adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 
-### 关于 Release 自测签名与调试差异
-- `app/build.gradle.kts` 中的 `signingConfigs.selfTest` 复用 `$ANDROID_USER_HOME/debug.keystore`（未设变量时回退 `~/.android/debug.keystore`），与 Debug 包签名一致，因此可直接 `adb install -r` 覆盖安装并保留设置与缓存。**该签名仅限内部自测，对外发布请更换正式 keystore**。
+### 关于 Release 正式签名与调试差异
+- Release 签名通过仓库根目录的 `keystore.properties`（已 `.gitignore`，不入库）加载独立发布证书，格式如下：
+  ```properties
+  storeFile=D:/Develop/Android/keys/shinemeow-release.jks
+  storePassword=<口令>
+  keyAlias=shinemeow
+  keyPassword=<口令>
+  ```
+- 缺失 `keystore.properties` 时 Gradle 会打印告警并产出未签名 Release 包，不会回退到 `debug.keystore`。
+- Release 与 Debug 证书不同，**不能互相 `adb install -r` 覆盖**；手机若装有旧自测包或 Debug 包，首次切换正式 Release 需先卸载一次，后续 Release 版本均可直接覆盖升级。`.jks` 与口令需离线双备份。
 - Release 默认关闭 R8（`isMinifyEnabled = false`），避免裁剪 Compose 与 JNI 反射符号。
 - Release 与 Debug 仅存在 `FLAG_DEBUGGABLE == 0` 带来的差异：`run-as` 与 `com.shinemeow.app.PERF` 广播不可用；Intent Extra 诊断探针（如 `--ez demo true`、`--ez exportlog true`）及 `AppLog` / logcat 均正常可用。
 
