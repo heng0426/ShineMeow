@@ -19,9 +19,11 @@ import org.json.JSONObject
  */
 object UpdateChecker {
 
+    private class NoReleasePublishedException : Exception()
+
     internal const val MAX_MANIFEST_BYTES = 256 * 1024
 
-    suspend fun fetch(context: Context): UpdateManifest = fetch(
+    suspend fun fetch(context: Context): UpdateManifest? = fetch(
         context = context,
         preferredChannel = UpdateStore.preferredChannel(context),
         onChannelSuccess = { UpdateStore.setPreferredChannel(context, it) },
@@ -31,21 +33,33 @@ object UpdateChecker {
         context: Context?,
         preferredChannel: String,
         onChannelSuccess: (String) -> Unit = {},
-    ): UpdateManifest = withContext(Dispatchers.IO) {
+    ): UpdateManifest? = withContext(Dispatchers.IO) {
         var lastError: Throwable? = null
+        var sawNon404Error = false
         for (channel in channelOrder(preferredChannel)) {
             try {
                 val manifest = when (channel) {
                     UpdateStore.CHANNEL_API -> fetchViaApi(context)
                     else -> fetchDirect(context)
                 }
+                if (manifest == null) {
+                    AppLog.i("Update", "在线仓库暂无发布版本（404），视为已是最新 channel=$channel")
+                    onChannelSuccess(channel)
+                    return@withContext null
+                }
                 AppLog.i("Update", "清单拉取成功 channel=$channel ver=${manifest.versionName}(${manifest.versionCode})")
                 onChannelSuccess(channel)
                 return@withContext manifest
+            } catch (_: NoReleasePublishedException) {
+                AppLog.i("Update", "直连通道返回 404，继续核验 API 通道 channel=$channel")
             } catch (t: Throwable) {
+                sawNon404Error = true
                 AppLog.w("Update", "清单通道失败 channel=$channel: ${t.message}")
                 lastError = t
             }
+        }
+        if (!sawNon404Error) {
+            return@withContext null
         }
         throw UpdateException(
             (lastError as? UpdateException)?.message ?: "检查更新失败，请稍后重试",
@@ -62,21 +76,38 @@ object UpdateChecker {
 
     private fun fetchDirect(context: Context?): UpdateManifest {
         var lastError: Throwable? = null
+        var sawNon404 = false
         for (url in listOf(UpdateConfig.MANIFEST_URL) + UpdateConfig.MANIFEST_MIRRORS) {
             try {
                 return UpdateManifest.parse(readText(context, url, "application/json"))
+            } catch (e: NoReleasePublishedException) {
+                lastError = e
             } catch (t: Throwable) {
+                sawNon404 = true
                 lastError = t
             }
+        }
+        if (!sawNon404 && lastError is NoReleasePublishedException) {
+            throw lastError
         }
         throw (lastError as? UpdateException)
             ?: UpdateException(lastError?.message ?: "检查更新失败，请稍后重试", lastError)
     }
 
-    private fun fetchViaApi(context: Context?): UpdateManifest {
-        val releaseJson = readText(context, UpdateConfig.API_LATEST, "application/vnd.github+json")
+    private fun fetchViaApi(context: Context?): UpdateManifest? {
+        val releaseJson = try {
+            readText(context, UpdateConfig.API_LATEST, "application/vnd.github+json")
+        } catch (_: NoReleasePublishedException) {
+            // GitHub API /releases/latest 返回 404 表示仓库尚无已发布 Release
+            return null
+        }
         val (manifestUrl, apkUrl) = parseApiRelease(releaseJson)
-        val manifest = UpdateManifest.parse(readText(context, manifestUrl, "application/octet-stream"))
+        val manifestText = try {
+            readText(context, manifestUrl, "application/octet-stream")
+        } catch (e: NoReleasePublishedException) {
+            throw UpdateException("发布清单不可用（HTTP 404）", e)
+        }
+        val manifest = UpdateManifest.parse(manifestText)
         // 清单来自 API 说明 github.com 不可达，安装包也优先走 API 资产地址
         return manifest.copy(apiAssetUrl = apkUrl)
     }
@@ -147,12 +178,14 @@ object UpdateChecker {
                 throw UpdateException("检查更新过于频繁，请稍后重试")
             }
             if (code == 404) {
-                throw UpdateException("暂未发布在线更新包")
+                throw NoReleasePublishedException()
             }
             if (code !in 200..299) throw UpdateException("检查更新失败（HTTP $code）")
             return connection.inputStream.use { input ->
                 readBoundedUtf8(input, MAX_MANIFEST_BYTES)
             }
+        } catch (e: NoReleasePublishedException) {
+            throw e
         } catch (e: UpdateException) {
             throw e
         } catch (e: IOException) {

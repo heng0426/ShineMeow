@@ -4,7 +4,7 @@
 
 - 实测机型：Nikon Z 6_2（`feat/z52` 独立分支含 Z5 适配）
 - 运行环境：Android 9+（`minSdk 28` / `targetSdk 37`），仅 `arm64-v8a`
-- 当前版本：`v1.3.0`（`versionCode 3`）
+- 当前版本：`v1.3.1`（`versionCode 4`）
 
 ---
 

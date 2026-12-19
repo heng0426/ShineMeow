@@ -983,10 +983,13 @@ internal fun MainActivity.SettingsScreen(
                                 }
                             }
                         }
+                        val checkFailed = updateState is UpdateState.Failed &&
+                            (updateState as UpdateState.Failed).manifest == null
                         Text(
                             updateStatusSummary(updateState, pendingUpdate, lastCheckAt),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (checkFailed) UiSpec.error(vm.darkModeOn)
+                            else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     when {
@@ -1061,7 +1064,11 @@ internal fun MainActivity.SettingsScreen(
             is UpdateState.Working -> if (state.phase == "正在下载") "下载中 ${state.progress}%" else state.phase
             is UpdateState.NeedsPermission -> "待授权「安装未知应用」"
             is UpdateState.Installing -> "正在安装…"
-            is UpdateState.Failed -> "检查或更新未完成 · $last"
+            is UpdateState.Failed -> if (state.manifest == null) {
+                state.message.ifBlank { "检查失败，点此重试" }
+            } else {
+                "更新未完成 · $last"
+            }
             else -> if (pending != null) "发现新版本 ${pending.versionName} · $last" else last
         }
     }

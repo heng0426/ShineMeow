@@ -128,4 +128,19 @@ class UpdatePipelineTest {
         assertFalse(UpdateManager.hasUnseenUpdate(m, installedVersionCode = 3L, skippedVersion = 4L))
         assertTrue(UpdateManager.hasUnseenUpdate(m, installedVersionCode = 3L, skippedVersion = 3L))
     }
+
+    @Test
+    fun shouldShowDialogSkipsUpToDateAndCheckFailure() {
+        val m = sampleManifest(versionCode = 4L)
+        assertFalse(UpdateManager.shouldShowDialog(UpdateState.Idle, progressHidden = false))
+        assertFalse(UpdateManager.shouldShowDialog(UpdateState.Checking, progressHidden = false))
+        assertFalse(UpdateManager.shouldShowDialog(UpdateState.UpToDate(1L), progressHidden = false))
+        assertFalse(UpdateManager.shouldShowDialog(UpdateState.Incompatible(m), progressHidden = false))
+        assertFalse(UpdateManager.shouldShowDialog(UpdateState.Failed("网络不可用", null), progressHidden = false))
+        assertTrue(UpdateManager.shouldShowDialog(UpdateState.Failed("下载中断", m), progressHidden = false))
+        assertTrue(UpdateManager.shouldShowDialog(UpdateState.Available(m), progressHidden = false))
+        assertTrue(UpdateManager.shouldShowDialog(UpdateState.NeedsPermission(m), progressHidden = false))
+        assertTrue(UpdateManager.shouldShowDialog(UpdateState.Working(m, 50, "正在下载"), progressHidden = false))
+        assertFalse(UpdateManager.shouldShowDialog(UpdateState.Working(m, 50, "正在下载"), progressHidden = true))
+    }
 }

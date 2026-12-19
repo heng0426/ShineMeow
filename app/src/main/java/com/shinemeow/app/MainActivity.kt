@@ -2357,13 +2357,9 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
-            // 应用内升级弹窗：发现新版本 / 下载校验进度 / 安装授权引导 / 失败重试与导出
-            val showWorkingUpdate = updateState is UpdateState.Working && !updateProgressHidden
-            if (updateState is UpdateState.Available ||
-                showWorkingUpdate ||
-                updateState is UpdateState.NeedsPermission ||
-                updateState is UpdateState.Failed
-            ) {
+            // 应用内升级弹窗：仅发现新版本 / 下载校验进度 / 安装授权引导 / 安装链路失败时弹出
+            // 无更新或检查阶段失败直接在「设置 → 关于」就地展示，不弹多余模态框
+            if (UpdateManager.shouldShowDialog(updateState, updateProgressHidden)) {
                 UpdateDialog(
                     state = updateState,
                     hasActiveTask = vm.downloads.activeCount > 0 || vm.movieRecording.value,
