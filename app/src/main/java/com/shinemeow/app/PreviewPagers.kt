@@ -454,7 +454,7 @@ internal fun MainActivity.PairPager(
                                 if (pair.isVideo) {
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "App 内不播放视频，下载后用系统播放器打开",
+                                        "暂不支持应用内播放，下载后可用系统播放器打开",
                                         color = UiSpec.PLACEHOLDER_TEXT,
                                         style = MaterialTheme.typography.bodySmall
                                     )
@@ -571,7 +571,7 @@ internal fun MainActivity.PairPager(
                     val hiKey = pair.only?.handle
                     if (!pair.isVideo && vm.hiresOn && hiKey != null && vm.hiresFailed.containsKey(hiKey)) {
                         Text(
-                            "高清图加载失败，翻回此页将自动重试",
+                            "高清图加载失败，滑回此页后将重试",
                             color = UiSpec.PLACEHOLDER_TEXT,
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -809,7 +809,7 @@ internal fun MainActivity.PreviewPager(
                                 if (row.isVideo) {
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "App 内不播放视频，下载后用系统播放器打开",
+                                        "暂不支持应用内播放，下载后可用系统播放器打开",
                                         color = UiSpec.PLACEHOLDER_TEXT,
                                         style = MaterialTheme.typography.bodySmall
                                     )
@@ -916,7 +916,7 @@ internal fun MainActivity.PreviewPager(
                     // 高清加载失败提示（静默回退缩略图，翻回该页自动重试）。视频不参与高清加载
                     if (!row.isVideo && vm.hiresOn && vm.hiresFailed.containsKey(row.handle)) {
                         Text(
-                            "高清图加载失败，翻回此页将自动重试",
+                            "高清图加载失败，滑回此页后将重试",
                             color = UiSpec.PLACEHOLDER_TEXT,
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -931,7 +931,7 @@ internal fun MainActivity.PreviewPager(
                         DownloadStateSlot(
                             downloaded = row.downloaded.value,
                             qItem = vm.downloadQueue.firstOrNull { it.handle == row.handle },
-                            label = if (row.isVideo) "下载视频" else "下载此照片",
+                            label = if (row.isVideo) "下载视频" else "下载照片",
                             onDownload = { onDownload(row) },
                             onOpenInGallery = { openInGallery(row.name, row.type) },
                             modifier = Modifier.weight(1f)

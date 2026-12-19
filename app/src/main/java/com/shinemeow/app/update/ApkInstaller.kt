@@ -90,7 +90,7 @@ object ApkInstaller {
             targetContext.startActivity(intent)
         } catch (t: Throwable) {
             AppLog.e("Update", "拉起系统安装器失败", t)
-            throw UpdateException("无法拉起系统安装器：${t.message ?: "未知错误"}", t)
+            throw UpdateException("无法打开系统安装程序：${t.message ?: "未知错误"}", t)
         }
     }
 

@@ -126,7 +126,7 @@ internal fun MainActivity.RemoteScreen(
                 when {
                     !vm.lvEnabled.value -> LvOffPlaceholder(vm, Modifier.fillMaxSize())
                     vm.lvSupported.value == false -> Text(
-                        vm.lvText.value.ifEmpty { "当前连接通道不支持实时取景" },
+                        vm.lvText.value.ifEmpty { "当前连接方式不支持实时取景" },
                         color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.padding(horizontal = 30.dp)
@@ -922,7 +922,7 @@ private fun MainActivity.VideoParamSheet(vm: MainViewModel) {
                 ParamCapsule(vm, vm.videoWhich(0xD23F), "衍射补偿", container, pfg, pdim, !ro, Modifier.weight(1f))
             }
 
-            ParamNote("视频参数与拍照参数各自独立；机身拨回照片档会自动切回拍照面板。", pdim)
+            ParamNote("视频与拍照参数相互独立，机身拨回照片档后自动切换。", pdim)
         }
     }
 }
@@ -1025,7 +1025,7 @@ private fun MainActivity.ParamSheet(vm: MainViewModel) {
             }
             if (!minShutterReady) {
                 Text(
-                    "该通道未返回 AutoISO 最慢快门的候选表，此项暂不可调",
+                    "当前相机未提供 AutoISO 最慢快门选项，暂不可调",
                     style = MaterialTheme.typography.labelSmall,
                     color = pdim,
                     modifier = Modifier.padding(top = 4.dp)
@@ -1034,7 +1034,7 @@ private fun MainActivity.ParamSheet(vm: MainViewModel) {
             // 机身处于 App 不可写档（C15~C120 / 快速设置位 / 扩展高速）时给出明确注记
             if (vm.releaseModeAppLocked()) {
                 Text(
-                    "当前「${vm.releaseModeLabel()}」为机身拨盘/高速帧捕获档，需在机身上切换；App 内只能切到单张/连拍/自拍",
+                    "当前「${vm.releaseModeLabel()}」需在机身上切换，应用内仅支持单张、连拍和自拍",
                     style = MaterialTheme.typography.labelSmall,
                     color = UiSpec.amber(dark),
                     modifier = Modifier.padding(top = 4.dp)
@@ -1145,7 +1145,7 @@ private fun MainActivity.ParamSheet(vm: MainViewModel) {
                 ParamCapsule(vm, 119, "设置应用取景", container, pfg, pdim, !ro, Modifier.weight(1f))
             }
             Text(
-                "取景三项改动后需关闭再开启取景才生效",
+                "以上三项修改后，需重新开启取景才会生效",
                 style = MaterialTheme.typography.labelSmall,
                 color = pdim,
                 modifier = Modifier.padding(top = 2.dp)
@@ -1224,7 +1224,7 @@ private fun MainActivity.GridSheet(vm: MainViewModel) {
                     color = if (dark) Color.White else Color(0xFF1C1C1E)
                 )
                 Text(
-                    "角度来自机身 AngleLevel(0xD067)，不支持时自动隐藏",
+                    "读取机身水平仪数据，机型不支持时自动隐藏",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (dark) Color.White.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.4f)
                 )
@@ -1258,7 +1258,7 @@ private fun MainActivity.HistSheet(vm: MainViewModel) {
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            "取景画面逐帧统计，小窗叠在取景框左下角：亮度看曝光分布，RGB 三条叠色看色偏与溢出。",
+            "显示在取景框左下角：亮度用于查看曝光分布，RGB 用于查看色偏与溢出。",
             style = MaterialTheme.typography.labelSmall,
             color = hint
         )
@@ -1285,7 +1285,7 @@ private fun MainActivity.PeakSheet(vm: MainViewModel) {
                     color = if (dark) Color.White else Color(0xFF1C1C1E)
                 )
                 Text(
-                    "App 端对取景画面做边缘检测，合焦处描色（与机身峰值对焦互相独立）",
+                    "在取景画面中用彩色标出合焦边缘，与机身峰值对焦相互独立",
                     style = MaterialTheme.typography.labelSmall,
                     color = hint
                 )
@@ -1318,7 +1318,7 @@ private fun MainActivity.PeakSheet(vm: MainViewModel) {
             }
         }
         Text(
-            "灵敏度低只描强边缘（杂点少），高连纹理一起描（暗部更容易看清合焦点）。",
+            "低灵敏度仅标强边缘、画面更干净；高灵敏度更易看清暗部合焦点。",
             style = MaterialTheme.typography.labelSmall,
             color = hint
         )
@@ -1407,7 +1407,7 @@ private fun MainActivity.FocusSheet(vm: MainViewModel) {
             if (mfOn && vm.shootAf.value) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "MF 档下 AF 拍不会自动合焦，建议切「直拍」",
+                    "MF 档下不会自动对焦，建议改用「直拍」",
                     style = MaterialTheme.typography.labelSmall,
                     color = UiSpec.amber(dark)
                 )
@@ -1417,7 +1417,7 @@ private fun MainActivity.FocusSheet(vm: MainViewModel) {
             if (mfOn) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "MF 档机身拒绝 App 驱动对焦，步进不可用（请用镜头对焦环）",
+                    "MF 档下无法远程步进对焦，请转动镜头对焦环",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (dark) Color.White.copy(alpha = 0.4f) else Color.Black.copy(alpha = 0.4f)
                 )
@@ -1433,7 +1433,7 @@ private fun MainActivity.FocusSheet(vm: MainViewModel) {
             if (vm.paramsReadOnly.value) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Wi-Fi 连接下参数只读，请用 USB 连接调节",
+                    "Wi-Fi 连接下仅支持查看参数，请改用 USB 调节",
                     style = MaterialTheme.typography.labelSmall,
                     color = UiSpec.error(dark)
                 )
@@ -1491,14 +1491,13 @@ private fun MfPanel(vm: MainViewModel) {
     val fgHint = if (dark) Color.White.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.42f)
     Column {
         Text(
-            "MF 档：对焦由镜头对焦环控制",
+            "MF 档下请使用镜头对焦环",
             style = MaterialTheme.typography.labelMedium,
             color = fg
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "机身 MF 档会拒绝 App 的驱动对焦指令（0x9204 → 0xA004，已实测）。" +
-                "需要用近/远步进微调时，请切到 AF-S / AF-C——那里的「对焦步进」就是同一套指令，机身会接受。",
+            "机身在 MF 档下不接受远程对焦指令。如需用近/远步进微调，请切换到 AF-S 或 AF-C 后使用下方「对焦步进」。",
             style = MaterialTheme.typography.labelSmall,
             color = fgHint
         )
@@ -1613,7 +1612,7 @@ private fun AfCalSection(vm: MainViewModel) {
         }
     }
     Text(
-        if (calW > 0 && calH > 0) "恢复自动（清除标定）" else "已自动（照片分辨率/LV头）",
+        if (calW > 0 && calH > 0) "恢复自动标定" else "当前使用自动坐标",
         style = MaterialTheme.typography.labelSmall,
         color = if (calW > 0 && calH > 0) UiSpec.accent(dark)
                 else if (dark) Color.White.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.4f),

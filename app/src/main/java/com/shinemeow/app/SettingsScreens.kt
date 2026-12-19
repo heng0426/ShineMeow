@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.SystemBarStyle
@@ -277,13 +276,13 @@ internal fun MainActivity.SettingsScreen(
                         )
                         Text(
                             when {
-                                storage -> (vm.storageNote.value.ifEmpty { "卡上文件" }) +
+                                storage -> (vm.storageNote.value.ifEmpty { "存储卡" }) +
                                     " · ${vm.storageFileCount.value} 个文件"
                                 phase == "connecting" -> "$cm · $cs"
                                 phase == "connected" && ch != "usb" && connectedIp.value.isNotEmpty() ->
                                     "$cm · $cs · ${connectedIp.value}"
                                 phase == "connected" -> "$cm · $cs"
-                                else -> "插 USB 线会自动连接，或点下方扫描相机（Wi-Fi）"
+                                else -> "插线自动连接，或点击下方扫描 Wi-Fi 相机"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -347,14 +346,15 @@ internal fun MainActivity.SettingsScreen(
                 if (!storage) {
                     SettingsDivider()
                     SettingSwitch(
-                        title = "热点未开提示",
+                        title = "未开热点提醒",
+                        subtitle = "手机热点关闭时，在主页提示开启",
                         checked = vm.hotspotHintOn.value,
                         onChange = { vm.setHotspotHint(it) }
                     )
                     SettingsDivider()
                     SettingSwitch(
                         title = "启动时自动连接",
-                        subtitle = "USB → U 盘 → Wi-Fi",
+                        subtitle = "依次尝试 USB、U 盘和 Wi-Fi",
                         checked = autoConnect,
                         onChange = {
                             autoConnect = it
@@ -365,13 +365,15 @@ internal fun MainActivity.SettingsScreen(
             }
             SettingsSection(title = "传输", icon = { SwapPressIcon(MaterialTheme.colorScheme.primary, Modifier.size(16.dp)) }) {
                 SettingSwitch(
-                    title = "下载时跳过已下载",
+                    title = "跳过已下载文件",
+                    subtitle = "批量下载时自动忽略已保存到手机的文件",
                     checked = vm.skipDownloadedOn,
                     onChange = { vm.setSkipDownloaded(it) }
                 )
                 SettingsDivider()
                 SettingSwitch(
-                    title = "连接后自动加载预览",
+                    title = "自动加载缩略图",
+                    subtitle = "连接后立即在后台读取照片缩略图",
                     checked = autoPreview,
                     onChange = {
                         autoPreview = it
@@ -381,13 +383,14 @@ internal fun MainActivity.SettingsScreen(
                 SettingsDivider()
                 SettingSwitch(
                     title = "高清预览",
-                    subtitle = "预览时加载相机内嵌高清图（每张约 1MB）",
+                    subtitle = "查看大图时加载相机内嵌高清图，每张约 1MB",
                     checked = vm.hiresOn,
                     onChange = { vm.setHiresPreview(it) }
                 )
                 SettingsDivider()
                 SettingSwitch(
-                    title = "传输时保持屏幕常亮",
+                    title = "保持屏幕常亮",
+                    subtitle = "应用在前台时不自动息屏，防止传图中中断",
                     checked = keepOn,
                     onChange = {
                         keepOn = it
@@ -399,8 +402,9 @@ internal fun MainActivity.SettingsScreen(
                 // 快速滚动条：开关承担"不显示"，展开后只选显示阈值（样式与分块加载一致）
                 SettingSwitch(
                     title = "快速滚动条",
+                    subtitle = "在网格右侧显示可拖动的日期滚动条",
                     checked = vm.scrollbarThreshold.value >= 0,
-                    onChange = { vm.setScrollbarThreshold(if (it) 50 else -1) }
+                    onChange = { vm.setScrollbarThreshold(if (it) 200 else -1) }
                 )
                 AnimatedVisibility(
                     visible = vm.scrollbarThreshold.value >= 0,
@@ -418,13 +422,15 @@ internal fun MainActivity.SettingsScreen(
             if (!vm.storageMode.value) {
                 SettingsSection(title = "拍摄", icon = { RemoteIcon(MaterialTheme.colorScheme.primary, Modifier.size(16.dp)) }) {
                     SettingSwitch(
-                        title = "拍摄后自动刷新照片列表",
+                        title = "拍后自动刷新",
+                        subtitle = "遥控拍照后立即将新照片加入列表",
                         checked = vm.captureRefreshOn.value,
                         onChange = { vm.setCaptureRefresh(it) }
                     )
                     SettingsDivider()
                     SettingSwitch(
-                        title = "拍摄结果气泡",
+                        title = "拍摄结果提示",
+                        subtitle = "拍照或录像后在底部弹出状态提示",
                         checked = vm.captureBubbleOn.value,
                         onChange = { vm.setCaptureBubble(it) }
                     )
@@ -432,8 +438,8 @@ internal fun MainActivity.SettingsScreen(
                     // 快门球默认关（2026-10-24 用户定）：首页无取景画面，盲拍价值低且挡缩略图。
                     // 设置项按「显示」正向表述，避免出现"关掉隐藏"这种双重否定
                     SettingSwitch(
-                        title = "显示悬浮快门球",
-                        subtitle = "点击拍照、长按调参数；拖动可换位置",
+                        title = "悬浮快门球",
+                        subtitle = "主页悬浮拍照，长按调参数、拖动换位置",
                         checked = !vm.shutterBallHidden.value,
                         onChange = { vm.setShutterBallHidden(!it) }
                     )
@@ -449,11 +455,6 @@ internal fun MainActivity.SettingsScreen(
                         "深色模式",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        "跟随系统时随手机深色/浅色自动切换（手机现在是${if (vm.systemDark) "深色" else "浅色"}）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MainViewModel.THEME_MODE_LABELS.forEachIndexed { i, label ->
@@ -471,7 +472,7 @@ internal fun MainActivity.SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text("顶栏上边距", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                         Text(
-                            "顶栏到状态栏的距离（0 = 紧贴状态栏，三页生效）",
+                            "调整顶栏与状态栏的间距，0 为紧贴",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -493,11 +494,6 @@ internal fun MainActivity.SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("配色主题", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        "切换后立即生效，返回主页即可看到照片页/连接卡的实际配色",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -510,16 +506,16 @@ internal fun MainActivity.SettingsScreen(
             }
             SettingsSection(title = "存储", icon = { SectionIcon("存储") }) {
                 SettingSwitch(
-                    title = "按拍摄日期文件夹保存",
-                    subtitle = "如 2026-10-01；视频放在该日期下的 Video 里",
+                    title = "按拍摄日期分文件夹",
+                    subtitle = "如 2026-10-01，视频存至其中的 Video 目录",
                     checked = vm.dateFolderOn.value,
                     onChange = { vm.setDateFolder(it) }
                 )
                 SettingsDivider()
                 // 按格式保存（2026-10-24 用户要求）：可与按日期叠加，视频不受影响（统一 Video）
                 SettingSwitch(
-                    title = "按格式文件夹保存",
-                    subtitle = "可与按日期叠加：日期内再分 JPG、NEF",
+                    title = "按文件格式分文件夹",
+                    subtitle = "按 JPG、NEF 分类存放，可与按日期叠加",
                     checked = vm.formatFolderOn.value,
                     onChange = { vm.setFormatFolder(it) }
                 )
@@ -531,9 +527,9 @@ internal fun MainActivity.SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("整理文件位置", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                        Text("整理已下载文件", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                         Text(
-                            "按上面两个开关移动已下载文件（不改名）",
+                            "按当前分类规则重新归类，不修改文件名",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -557,11 +553,11 @@ internal fun MainActivity.SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("清理空目录授权", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                        Text("空目录清理权限", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             if (vm.purgeTreeUri.value == null)
-                                "选一次相册根目录（Pictures）。Android 不让 App 删别处建的空文件夹"
-                            else "已授权，整理时会删除 ShineMeow 下的空目录",
+                                "授权 Pictures 目录后，整理时可自动清理空文件夹"
+                            else "已授权，整理时自动清理 ShineMeow 下的空文件夹",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -582,7 +578,7 @@ internal fun MainActivity.SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    ActionPill("更改目录", onPickDir)
+                    ActionPill("更改", onPickDir)
                     if (vm.customDirUri.value != null) {
                         ActionPill("恢复默认") { vm.setCustomDir(null) }
                     }
@@ -614,7 +610,7 @@ internal fun MainActivity.SettingsScreen(
                                 DlStatRow("MP4", UiSpec.MOV_ORANGE, st.mp4Count, st.mp4Bytes, "个")
                                 DlStatRow("MOV", UiSpec.MOV_ORANGE, st.movCount, st.movBytes, "个")
                                 Text(
-                                    "合计 ${st.totalCount} 项 · ${humanSize(st.totalBytes)}",
+                                    "共 ${st.totalCount} 项 · ${humanSize(st.totalBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 4.dp)
@@ -673,15 +669,15 @@ internal fun MainActivity.SettingsScreen(
                     )
                 }
             }
-            // 性能/诊断默认隐藏：连点「关于」里的版本号 6 次显示（2026-10-23 用户要求，防误触）
+            // 性能与诊断默认隐藏：连点「关于」里的版本号 6 次显示（2026-10-23 用户要求，防误触）
             if (vm.diagVisible.value) {
-            SettingsSection(title = "性能/诊断", icon = { SectionIcon("性能") }) {
+            SettingsSection(title = "性能与诊断", icon = { SectionIcon("性能") }) {
                 // ── 日志 ──
                 DiagGroupTitle("日志")
                 // 「记录日志」总开关已删除（2026-10-24 用户要求：日志始终记录，不再可关）
                 SettingSwitch(
                     title = "详细日志",
-                    subtitle = "逐帧、逐块明细也写进日志（文件会变大）",
+                    subtitle = "记录逐帧取景和逐块下载明细，日志文件会明显变大",
                     checked = vm.verboseLog.value,
                     onChange = { vm.setVerboseLog(it) }
                 )
@@ -695,29 +691,29 @@ internal fun MainActivity.SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        "记录连接、设备识别、参数读写、异常与卡顿（保留最近 4 次会话）；" +
-                            "导出包内含设备/环境/设置快照，便于事后排查换机型适配问题",
+                        "保留最近 4 次会话，导出包附带设备与设置快照",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionPill("分享日志包") { exportLogs() }
+                        ActionPill("分享") { exportLogs() }
                         ActionPill("存到下载") { exportLogs(saveToDownloads = true) }
                     }
                 }
                 SettingsDivider()
-                // ── 性能取舍（原「传输」「拍摄」里的调优项，2026-10-23 全搬到这里） ──
-                DiagGroupTitle("性能取舍")
+                // ── 性能调优（原「传输」「拍摄」里的调优项，2026-10-23 全搬到这里） ──
+                DiagGroupTitle("性能调优")
                 SettingSwitch(
-                    title = "分块加载照片",
+                    title = "分块加载列表",
+                    subtitle = "滚动到底部时分批加载，减轻大量照片时的首屏卡顿",
                     checked = vm.chunkedLoad.value,
                     onChange = { vm.setChunkedLoad(it) }
                 )
                 SettingsDivider()
                 SettingSwitch(
-                    title = "USB 整文件传输",
-                    subtitle = "一次读完整个文件（更快）；失败自动分段重试",
+                    title = "USB 整文件读取",
+                    subtitle = "单次读取完整文件以提速，失败时自动改用分段读取",
                     checked = vm.usbWholeTransfer.value,
                     onChange = { vm.setUsbWholeTransfer(it) }
                 )
@@ -725,15 +721,16 @@ internal fun MainActivity.SettingsScreen(
                 // 保护状态自动扫描（0x1008）：默认关——886 个句柄会明显拖慢连接后的缩略图加载。
                 // 关掉不影响删除安全：删除前仍会逐张预检，被拒后也会回写标记。
                 SettingSwitch(
-                    title = "连接后扫描保护状态（USB）",
-                    subtitle = "会拖慢缩略图加载；关闭不影响删除安全，删除前仍会预检",
+                    title = "USB 连接后扫描保护标记",
+                    subtitle = "提前显示保护图标，会拖慢缩略图加载；关闭后删除前仍会检查",
                     checked = vm.protScanOn.value,
                     onChange = { vm.setProtScan(it) }
                 )
                 SettingsDivider()
                 if (!vm.storageMode.value) {
                     SettingSwitch(
-                        title = "实时取景省电模式",
+                        title = "取景省电模式",
+                        subtitle = "降低实时取景帧率以减少发热与耗电",
                         checked = vm.lvEcoOn.value,
                         onChange = { vm.setLvEco(it) }
                     )
@@ -742,12 +739,12 @@ internal fun MainActivity.SettingsScreen(
                 // 滚动条分档粒度（2026-10-24 用户要求可调，实机测最优值）：50~1000、步进 50
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(
-                        "滚动条分档粒度",
+                        "滚动条步进粒度",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        "拖动滚动条时的步长（50~1000）",
+                        "拖动快速滚动条时的单步跨度，范围 50~1000",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -769,12 +766,13 @@ internal fun MainActivity.SettingsScreen(
                 SettingsDivider()
                 // 角标的内边距与圆角已于 2026-10-24 定稿（UiSpec.GRID_BADGE_PAD / GRID_BADGE_ROUND），
                 // 调参期的两个设置项已删除，不再暴露给用户。
-                // ── 性能数据 ──
-                DiagGroupTitle("性能数据")
+                // ── 性能监测 ──
+                DiagGroupTitle("性能监测")
                 // 帧率显示（2026-10-24 用户要求：从"外观"移进性能诊断）。
                 // 读数口径是**实时帧数差值**（每 0.5s），不是下面那个 1000 帧平均。
                 SettingSwitch(
-                    title = "帧率显示",
+                    title = "实时帧率浮窗",
+                    subtitle = "在屏幕右上角显示实时帧率与掉帧率",
                     checked = vm.showFps.value,
                     onChange = { vm.setShowFps(it) }
                 )
@@ -810,7 +808,7 @@ internal fun MainActivity.SettingsScreen(
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(
-                        "派生路径重算次数",
+                        "列表重算计数",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -821,7 +819,7 @@ internal fun MainActivity.SettingsScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "滑动/勾选时这些数字几乎不动才算正常；每帧都涨 = 派生缓存失效（旧实现就是这样）",
+                        "滑动或勾选时保持稳定为正常，持续上涨说明缓存失效",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -829,8 +827,8 @@ internal fun MainActivity.SettingsScreen(
                 SettingsDivider()
                 var verbose by remember { mutableStateOf(PerfTrace.verbose) }
                 SettingSwitch(
-                    title = "逐次明细日志",
-                    subtitle = "每次枚举、每张缩略图都打日志（会拖慢，平时关）",
+                    title = "耗时打点日志",
+                    subtitle = "将枚举和缩略图耗时写入日志，会影响流畅度",
                     checked = verbose,
                     onChange = { verbose = it; PerfTrace.verbose = it }
                 )
@@ -840,8 +838,8 @@ internal fun MainActivity.SettingsScreen(
                     // ── 实验工具 ──
                     DiagGroupTitle("实验工具")
                     SettingSwitch(
-                        title = "演示数据模式",
-                        subtitle = "不连相机试全流程：假照片、假取景、假拍摄、假下载",
+                        title = "离线演示模式",
+                        subtitle = "无需连接相机，用模拟照片和取景体验完整流程",
                         checked = vm.demoMode.value,
                         onChange = { vm.setDemoMode(it) }
                     )
@@ -861,7 +859,7 @@ internal fun MainActivity.SettingsScreen(
                 if (!vm.storageMode.value) {
                     SettingSwitch(
                         title = "点按对焦标定",
-                        subtitle = "对焦位置不准时才开：面板会显示坐标标定滑条",
+                        subtitle = "点按对焦偏移时开启，在对焦面板显示坐标微调",
                         checked = vm.afCalOn.value,
                         onChange = { vm.setAfCalOn(it) }
                     )
@@ -874,7 +872,7 @@ internal fun MainActivity.SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "收起性能/诊断",
+                        "隐藏性能与诊断",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -884,17 +882,17 @@ internal fun MainActivity.SettingsScreen(
             }
             SettingsSection(title = "关于", icon = { SectionIcon("关于") }) {
                 Text(
-                    "尼康 Z 系列 Wi-Fi 传图\n" +
-                        "通过 PTP/IP 协议与相机直连传输" +
+                    "拾影喵 · 尼康相机伴侣\n" +
+                        "支持 USB、Wi-Fi 直连与 U 盘/读卡器读图" +
                         // U 盘模式全用文件本名，这句相机侧说明不适用
                         (if (vm.storageMode.value) ""
-                        else "\n注：配对模式下相机不提供原始文件名，文件按拍摄时间命名"),
+                        else "\n部分配对模式下相机不提供原始文件名，将按拍摄时间命名"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
                 SettingsDivider()
-                // 版本行 = 隐藏入口：**连续点 6 次显示「性能/诊断」**（2026-10-23 用户要求）。
+                // 版本行 = 隐藏入口：**连续点 6 次显示「性能与诊断」**（2026-10-23 用户要求）。
                 // 平时不露任何提示；点到第 3 次才开始提示剩余次数（同 MIUI 版本号的手法）。
                 val ctx = LocalContext.current
                 var taps by remember { mutableStateOf(0) }
@@ -914,10 +912,11 @@ internal fun MainActivity.SettingsScreen(
                             lastTapAt = now
                             if (!vm.diagVisible.value) {
                                 if (taps >= 6) {
+                                    taps = 0
                                     vm.setDiagVisible(true)
-                                    Toast.makeText(ctx, "性能/诊断已显示", Toast.LENGTH_SHORT).show()
+                                    showToast("已开启性能与诊断")
                                 } else if (taps >= 3) {
-                                    Toast.makeText(ctx, "再点 ${6 - taps} 次显示性能/诊断", Toast.LENGTH_SHORT).show()
+                                    showToast("再点 ${6 - taps} 次开启性能与诊断")
                                 }
                             }
                         }
@@ -1017,23 +1016,23 @@ internal fun MainActivity.SettingsScreen(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "手动安装兜底",
+                                "导出安装包",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "将已校验安装包导出到「下载/ShineMeow」，在文件管理中点击安装",
+                                "保存至「下载/ShineMeow」，可在文件管理中手动安装",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        ActionPill("导出安装包") { UpdateManager.installManually() }
+                        ActionPill("导出") { UpdateManager.installManually() }
                     }
                 }
                 SettingsDivider()
                 SettingSwitch(
                     title = "启动时自动检查更新",
-                    subtitle = "每日最多静默检查一次，仅做角标提示不自动下载",
+                    subtitle = "每天最多检查一次，有新版本时仅提示，不自动下载",
                     checked = autoCheckOn,
                     onChange = {
                         autoCheckOn = it
@@ -1059,10 +1058,10 @@ internal fun MainActivity.SettingsScreen(
         return when (state) {
             is UpdateState.Checking -> "正在检查更新…"
             is UpdateState.UpToDate -> "已是最新版本 · $last"
-            is UpdateState.Incompatible -> "发现 ${state.manifest.versionName}（需更高 Android 版本）"
+            is UpdateState.Incompatible -> "发现新版本 ${state.manifest.versionName}，需更高版本 Android"
             is UpdateState.Available -> "发现新版本 ${state.manifest.versionName}"
             is UpdateState.Working -> if (state.phase == "正在下载") "下载中 ${state.progress}%" else state.phase
-            is UpdateState.NeedsPermission -> "待授权「安装未知应用」"
+            is UpdateState.NeedsPermission -> "等待授权「安装未知应用」"
             is UpdateState.Installing -> "正在安装…"
             is UpdateState.Failed -> if (state.manifest == null) {
                 state.message.ifBlank { "检查失败，点此重试" }
@@ -1254,6 +1253,7 @@ internal fun MainActivity.SectionIcon(kind: String) {
 internal fun MainActivity.SettingSwitch(title: String, subtitle: String = "", checked: Boolean, onChange: (Boolean) -> Unit) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpec.UPDATE_ACTION_GAP),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
@@ -1272,14 +1272,14 @@ internal fun MainActivity.SettingSwitch(title: String, subtitle: String = "", ch
         }
     }
 
-    /** 快速滚动条显示阈值选择器（30/50/100/200；"不显示"由上方开关承担，写入 set_scrollbar_threshold） */
+    /** 快速滚动条显示阈值选择器（100/200/500/1000；"不显示"由上方开关承担，写入 set_scrollbar_threshold_v2） */
     @Composable
 internal fun MainActivity.ScrollbarThresholdPicker() {
         val t = vm.scrollbarThreshold.value
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text("显示阈值", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                "照片数量达到该值后才显示快速滚动条",
+                "照片数达到设定值时显示滚动条",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1298,12 +1298,12 @@ internal fun MainActivity.ScrollbarThresholdPicker() {
 internal fun MainActivity.DemoDownloadPanel() {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(
-                "演示张数",
+                "模拟照片数量",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                "切换后立即重载假照片网格（含预置保护行）",
+                "切换后立即重载演示列表，包含受保护样本",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1315,12 +1315,12 @@ internal fun MainActivity.DemoDownloadPanel() {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "假下载任务",
+                "模拟下载压测",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                "回调粒度：64KB 复刻 USB 整包模式的高频回调（50MB ≈ 800 次），1MB 复刻分段模式",
+                "64KB 模拟 USB 高频回调，1MB 模拟分段传输",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

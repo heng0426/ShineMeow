@@ -164,7 +164,7 @@ object UpdateChecker {
             throw e
         } catch (e: IOException) {
             val msg = if (context != null && UpdateHttp.isBoundToUnvalidatedCameraNet(context)) {
-                "当前无外网（可能正连接相机 Wi-Fi），请切换网络后重试"
+                "当前无法访问外网（可能正连着相机 Wi-Fi），请切换网络后重试"
             } else {
                 "网络不可用，请检查连接"
             }

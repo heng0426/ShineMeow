@@ -852,7 +852,7 @@ internal fun MainActivity.DownloadStateSlot(
                         containerColor = Color.Transparent,
                         onDismissRequest = { confirmRedownload = false },
                         title = { Text("已下载") },
-                        text = { Text("该照片已下载，可打开相册查看，或重新下载。") },
+                        text = { Text("文件已下载，可在相册查看或重新下载。") },
                         confirmButton = {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (onOpenInGallery != null) {

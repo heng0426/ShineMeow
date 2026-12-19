@@ -501,7 +501,7 @@ private fun CardPillAction(text: String, color: Color, enabled: Boolean = true, 
                     Box(Modifier.size(8.dp).clip(CircleShape).background(amber))
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "建议连接手机热点 · 点击前往开启",
+                        "建议开启手机热点 · 点此前往",
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium,
                         color = amber
@@ -568,7 +568,7 @@ internal fun MainActivity.UsbChannelCard(
                     )
                     if (!compact) {
                         Text(
-                            "即插即用，传输更快、更稳定",
+                            "插线直连，传输更快更稳",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -637,7 +637,7 @@ internal fun MainActivity.UsbChannelCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        "卡里的照片直接进网格",
+                        "直接浏览存储卡中的照片",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -707,7 +707,7 @@ internal fun MainActivity.UsbChannelCard(
                     )
                     if (!compact) {
                         Text(
-                            if (hotspotOn) "热点已开启，可直接连接" else "连接手机热点或同一 Wi-Fi",
+                            if (hotspotOn) "热点已开启，可直接连接" else "通过手机热点或同一 Wi-Fi 连接",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

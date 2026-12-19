@@ -73,7 +73,7 @@ crashes/crash-<时间>.txt     最近 5 次未捕获异常现场
 
 ## 五、导出与检索方式
 
-- **App 内入口**：设置 → 关于 → 连点版本号 6 次展开「性能/诊断」→「分享日志包」或「存到下载」（保存至 `下载/ShineMeow日志/`）。
+- **App 内入口**：设置 → 关于 → 连点版本号 6 次展开「性能与诊断」→「分享」或「存到下载」（保存至 `下载/ShineMeow日志/`）。
 - **ADB 入口**：
   - 导出日志：`adb shell am start -n com.shinemeow.app/.MainActivity --ez exportlog true`
   - 日志开关：`--ez logrec true|false` / `--ez verblog true|false`
