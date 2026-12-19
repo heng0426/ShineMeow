@@ -235,6 +235,18 @@ class MainActivity : ComponentActivity() {
     /** 主窗口 decorView：判断玻璃面是否在主窗口内（弹窗/底部弹层是独立窗口） */
     internal var glassMainDecor: android.view.View? = null
 
+    /** 单例轻提示引用：连续触发（如连点版本号）时先取消旧提示再弹出新提示，避免队列堆积 */
+    private var activeToast: Toast? = null
+
+    internal fun showToast(message: CharSequence, duration: Int = Toast.LENGTH_SHORT) {
+        val show = {
+            activeToast?.cancel()
+            activeToast = Toast.makeText(this, message, duration).also { it.show() }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) show()
+        else runOnUiThread(show)
+    }
+
     // ---- 转发到 ViewModel（Activity 重建时状态由 VM 保留）----
     internal val connected get() = vm.connected
     internal val connecting get() = vm.connecting
@@ -389,20 +401,15 @@ class MainActivity : ComponentActivity() {
         Thread {
             if (saveToDownloads) {
                 val path = AppLog.exportToDownloads(this)
-                runOnUiThread {
-                    android.widget.Toast.makeText(
-                        this,
-                        path?.let { "日志已保存：$it" } ?: "保存失败，详见 logcat",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                }
+                showToast(
+                    path?.let { "日志已保存：$it" } ?: "日志保存失败",
+                    Toast.LENGTH_LONG
+                )
                 return@Thread
             }
             val zip = AppLog.export(this)
             if (zip == null) {
-                runOnUiThread {
-                    android.widget.Toast.makeText(this, "日志导出失败，详见 logcat", android.widget.Toast.LENGTH_SHORT).show()
-                }
+                showToast("日志导出失败")
                 return@Thread
             }
             try {
@@ -726,6 +733,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        activeToast?.cancel()
+        activeToast = null
         UpdateManager.detachActivity(this)
         // 仅真正退出时清理；MIUI 销毁重建 Activity 时 VM（和相机会话）继续存活
         if (isFinishing) vm.shutdown()
@@ -744,10 +753,10 @@ class MainActivity : ComponentActivity() {
         val hasUnseenUpdate = UpdateManager.hasUnseenUpdate(knownUpdate, currentVerCode, updateSkippedVer)
         LaunchedEffect(Unit) {
             UpdateManager.consumeStartupMessage()?.let { msg ->
-                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                showToast(msg, Toast.LENGTH_LONG)
             }
             UpdateManager.messages.collect { msg ->
-                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                showToast(msg, Toast.LENGTH_LONG)
             }
         }
         var showSettings by remember { mutableStateOf(false) }
@@ -2081,7 +2090,7 @@ class MainActivity : ComponentActivity() {
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = UiSpec.error(vm.darkModeOn)
                             )
-                        ) { Text(if (vm.deleteBusy.value) "删除预检中…" else "删除所选（$selCount）") }
+                        ) { Text(if (vm.deleteBusy.value) "检查中…" else "删除所选（$selCount）") }
                         }
                     }
                 }
@@ -2256,14 +2265,14 @@ class MainActivity : ComponentActivity() {
                             buildString {
                                 if (allProt) {
                                     append("所选 ").append(plan.total).append(" ").append(unit)
-                                        .append("在相机中设了保护，相机拒绝删除。\n")
-                                    append("请先在相机上取消保护（播放/菜单里的「保护」），再回本 App 删除。")
+                                        .append("在相机中已设保护，无法删除。\n")
+                                    append("请先在相机上取消保护，再回来删除。")
                                 } else {
-                                    append(unit).append("将从相机存储卡中永久删除，此操作不可恢复。\n")
+                                    append("将从相机存储卡中永久删除，无法恢复。\n")
                                     append("已下载到手机的副本不受影响。")
                                     if (plan.protectedCount > 0) {
                                         append("\n\n其中 ").append(plan.protectedCount).append(" ")
-                                            .append(countUnit).append("在相机中设了保护，将被跳过。")
+                                            .append(countUnit).append("已设保护，将自动跳过。")
                                     }
                                     // 预检有预算上限（0x1008 每对象一次往返）：没轮到的按"未知"，
                                     // 删除时相机自己会用 0x200D 拒，结果框里如实汇总
@@ -2272,7 +2281,7 @@ class MainActivity : ComponentActivity() {
                                         else append("\n\n")
                                         if (plan.unchecked < plan.total) {
                                             append("另有 ").append(plan.unchecked).append(" ")
-                                                .append(countUnit).append("未逐个预检，")
+                                                .append(countUnit).append("未预先检查，")
                                         }
                                         append("受保护的文件会由相机自动跳过。")
                                     }
@@ -2336,9 +2345,9 @@ class MainActivity : ComponentActivity() {
                     title = { Text("手机热点未开启") },
                     text = {
                         Text(
-                            "传输照片需要相机连接到手机热点。\n\n" +
-                                "请先打开手机热点，然后在相机菜单中执行「连接至 PC（Wi-Fi）」并选择本热点，完成后返回点击「仍然连接」。\n\n" +
-                                "如果相机已通过其他方式组网（如相机热点），可点击「仍然连接」继续。"
+                            "Wi-Fi 传图通常需要相机连接到手机热点。\n\n" +
+                                "请先开启手机热点，再在相机菜单选择「连接至 PC（Wi-Fi）」并连入该热点，完成后返回点击「仍然连接」。\n\n" +
+                                "若相机已通过其他 Wi-Fi 连接（如相机自带热点），可直接点击「仍然连接」。"
                         )
                     },
                     confirmButton = {
@@ -2753,7 +2762,7 @@ class MainActivity : ComponentActivity() {
                     color = UiSpec.bubbleTint(vm.darkModeOn)
                 ) {
                     Text(
-                        "长按快门球可调节拍摄参数\n拖动球可移动位置",
+                        "长按快门球调节参数\n拖动可调整位置",
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (vm.darkModeOn) Color.White else Color(0xFF1C1C1E),
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -2859,7 +2868,7 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.padding(vertical = 18.dp)
                     )
                     false -> Text(
-                        "当前连接通道不支持参数读写",
+                        "当前连接方式不支持参数调节",
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (dark) Color.White else Color(0xFF1C1C1E),
                         modifier = Modifier.padding(vertical = 18.dp)
@@ -2872,7 +2881,7 @@ class MainActivity : ComponentActivity() {
                         ParamNumbersBar(vm, pfg, pdim, !ro)
                         // 提示行：步进失败原因 / Wi-Fi 只读说明
                         val hint = vm.paramHint.value
-                            ?: if (ro) "Wi-Fi 连接下相机参数只读，请用 USB 连接调节" else null
+                            ?: if (ro) "Wi-Fi 连接下仅支持查看参数，请改用 USB 调节" else null
                         if (hint != null) {
                             Text(
                                 hint,
@@ -2903,7 +2912,7 @@ class MainActivity : ComponentActivity() {
                 null
             )?.use { c ->
                 if (!c.moveToFirst()) {
-                    Toast.makeText(this, "本地文件未找到（可能已删除）", Toast.LENGTH_SHORT).show()
+                    showToast("未找到本地文件，可能已被删除")
                     return
                 }
                 val viewUri = ContentUris.withAppendedId(uri, c.getLong(0))
@@ -2921,7 +2930,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "无法打开：${e.message}", Toast.LENGTH_SHORT).show()
+            showToast("无法打开：${e.message}")
         }
     }
 

@@ -88,7 +88,7 @@ internal fun MainActivity.UpdateDialog(
                     UpdateChangelog(state.manifest.changelog)
                     if (hasActiveTask) {
                         Text(
-                            "当前有正在进行的传输或录像任务，安装更新会重启应用并中断当前任务。",
+                            "当前有传输或录像正在进行，安装更新会重启应用并中断任务。",
                             style = MaterialTheme.typography.bodySmall,
                             color = UiSpec.amber(dark),
                         )
@@ -181,7 +181,7 @@ internal fun MainActivity.UpdateDialog(
             onDismissRequest = onClose,
             title = {
                 Text(
-                    "还需要一步授权",
+                    "需要安装权限",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = cs.onSurface,
@@ -190,7 +190,7 @@ internal fun MainActivity.UpdateDialog(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(UiSpec.UPDATE_DIALOG_GAP)) {
                     Text(
-                        "系统要求先允许「拾影喵」安装应用，授权后会自动继续更新：",
+                        "请先允许「拾影喵」安装未知应用，授权后会自动继续更新：",
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant,
                     )
@@ -200,7 +200,7 @@ internal fun MainActivity.UpdateDialog(
                         color = cs.onSurface,
                     )
                     Text(
-                        "部分机型会先打开应用列表，请在其中找到「拾影喵」；必要时关闭「纯净模式」，或在应用信息右上角放开「受限制的设置」。",
+                        "部分机型会先进入应用列表，找到「拾影喵」开启即可；若被系统拦截，可关闭纯净模式或在应用信息右上角允许「受限制的设置」。",
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
                     )

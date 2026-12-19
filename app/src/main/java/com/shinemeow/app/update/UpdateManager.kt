@@ -400,7 +400,7 @@ object UpdateManager {
                 } else {
                     // 保留 pendingInstall：若系统稍后异步完成替换，下次启动仍可提示已更新
                     _state.value = UpdateState.Idle
-                    _messages.tryEmit("安装未完成，可在「设置 → 关于」里重试或导出安装包")
+                    _messages.tryEmit("安装未完成，可在「设置 → 关于」中重试或导出安装包")
                 }
             }
 
@@ -422,7 +422,7 @@ object UpdateManager {
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             _state.value = UpdateState.Idle
-            _messages.tryEmit("Android 9 不支持导出到下载目录，请直接点「立即更新」拉起安装器")
+            _messages.tryEmit("Android 9 不支持导出安装包，请直接点击「立即更新」")
             return
         }
         if (_state.value is UpdateState.Working) return

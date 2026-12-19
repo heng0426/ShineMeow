@@ -31,8 +31,8 @@ class CameraKeepAliveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("相机连接保持中")
-            .setContentText("与相机保持连接，以便继续传输照片")
+            .setContentTitle("已连接相机")
+            .setContentText("保持后台连接，避免传输中断")
             .setOngoing(true)
             .setSilent(true)
             .build()

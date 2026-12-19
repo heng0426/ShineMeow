@@ -228,7 +228,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && dev != null) {
                         onUsbAttached(dev)
                     } else {
-                        connText.value = "USB 权限被拒绝，请重新插拔数据线"
+                        connText.value = "未获得 USB 权限，请重新插拔数据线"
                     }
                 }
             }
@@ -902,10 +902,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 0
             }
             tidyState.value = when {
-                failed < 0 -> "整理失败（详见日志）"
-                purged < 0 -> "已整理 $moved 个 · 跳过 $skipped · 失败 $failed · 空目录清理需先授权（设置·存储）"
-                purged > 0 -> "已整理 $moved 个 · 跳过 $skipped · 失败 $failed · 已删空目录 $purged 个"
-                else -> "已整理 $moved 个 · 跳过 $skipped · 失败 $failed"
+                failed < 0 -> "整理失败，可导出日志查看原因"
+                purged < 0 -> "已整理 $moved 个，跳过 $skipped，失败 $failed（清理空目录需先在下方授权）"
+                purged > 0 -> "已整理 $moved 个，跳过 $skipped，失败 $failed，清理空目录 $purged 个"
+                else -> "已整理 $moved 个，跳过 $skipped，失败 $failed"
             }
             AppLog.i("GPhoto2", "整理文件位置：移动 $moved / 跳过 $skipped / 失败 $failed / 清空目录 $purged")
             if (moved > 0) refreshDownloadStats()
@@ -1942,11 +1942,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         try {
             GPhoto2Bridge.setup(ctx)
             val candidates = ArrayList<String>()
-            scanText.value = "正在通过 mDNS 发现相机…"
+            scanText.value = "正在搜索局域网内的相机…"
             candidates.addAll(mdnsDiscoverCameras())
             val routes = wifiRoutes()
             if (candidates.isEmpty() && routes.isEmpty()) {
-                scanText.value = "未发现可用 Wi-Fi 网络，请确认手机已连接 Wi-Fi 或已开启热点"
+                scanText.value = "未检测到可用 Wi-Fi，请确认已连入 Wi-Fi 或开启热点"
                 return
             }
             if (candidates.isEmpty()) {
@@ -1966,7 +1966,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 scanResults.add(ip to info)
             }
             if (scanResults.isEmpty())
-                scanText.value = "未发现相机，请确认相机已进入 Wi-Fi 连接等待状态"
+                scanText.value = "未找到相机，请确认相机已开启 Wi-Fi 等待连接"
         } finally {
             scanning.value = false
         }
@@ -2084,7 +2084,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             pendingChannel.value = null
             connPhase.value = "disconnected"
             connText.value = "已取消 · 点按重连"
-            setConnFailMsg("已取消 Wi-Fi 连接（后台仍在收尾，可能需要几秒才彻底停）")
+            setConnFailMsg("已取消 Wi-Fi 连接，后台清理中…")
         }, 3000)
     }
 
@@ -2148,15 +2148,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             // ② mDNS 服务发现（主路径，秒级，免 /24 扫描）
-            connText.value = "正在通过 mDNS 发现相机…"
+            connText.value = "正在搜索局域网内的相机…"
             var candidates = mdnsDiscoverCameras()
             if (wifiCancelled()) return false
             // ③ 兜底：网段扫描（受管走网络 socketFactory，热点绑本机源地址）
             val routes = wifiRoutes()
             if (candidates.isEmpty() && routes.isEmpty()) {
-                connText.value = "未发现可用 Wi-Fi 网络"
+                connText.value = "未检测到可用 Wi-Fi"
                 connPhase.value = "disconnected"
-                setConnFailMsg("未发现可用 Wi-Fi 网络，请确认手机已连接 Wi-Fi 或已开启热点")
+                setConnFailMsg("未检测到可用 Wi-Fi，请确认已连入 Wi-Fi 或开启热点")
                 pendingChannel.value = null
                 return false
             }
@@ -2173,9 +2173,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (candidates.isEmpty()) {
-                connText.value = "未发现相机，请确认相机已进入 Wi-Fi 连接等待状态"
+                connText.value = "未找到相机，请确认相机已开启 Wi-Fi 等待连接"
                 connPhase.value = "disconnected"
-                setConnFailMsg("未发现相机，请确认相机已进入 Wi-Fi 连接等待状态")
+                setConnFailMsg("未找到相机，请确认相机已开启 Wi-Fi 等待连接")
                 pendingChannel.value = null
                 return false
             }
@@ -2221,7 +2221,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (connPhase.value == "connecting") {
                         connPhase.value = "disconnected"
                         if (!autoReconnAttempt && connFailMsg.value.isEmpty())
-                            connFailMsg.value = "连接失败，请重试或换用另一条通道"
+                            connFailMsg.value = "连接失败，请重试或改用其他连接方式"
                     }
                 }
             }
@@ -2332,8 +2332,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             connected = false
             ptpPath = ""
             stopKeepAlive()       // 重连失败时清理可能残留的保活
-            connText.value = "连接失败（$ret），请确认相机已进入 Wi-Fi 连接等待状态后重试"
-            setConnFailMsg("连接失败（$ret），请确认相机已进入 Wi-Fi 连接等待状态后重试")
+            connText.value = "连接失败（$ret），请确认相机已开启 Wi-Fi 等待连接后重试"
+            setConnFailMsg("连接失败（$ret），请确认相机已开启 Wi-Fi 等待连接后重试")
             AppLog.event("CONN", "wifi.connect_failed", "ip" to ip, "rc" to ret)
             connPhase.value = "disconnected"
             pendingChannel.value = null
@@ -2601,7 +2601,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val hasGrid = photoRows.isNotEmpty()
             storageMode.value = hasGrid
             storageDisconnected.value = hasGrid
-            storageNote.value = "选到了手机内部存储，点上面卡片重选"
+            storageNote.value = "选到了手机内部存储，请点击上方卡片重选 U 盘"
             AppLog.w("DL", "拒绝非 U 盘目录 treeId=$pickedRootId")
             return
         }
@@ -2689,7 +2689,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     storageMode.value = hasGrid
                     storageDisconnected.value = hasGrid
                     storageNote.value = if (err != null) "读取失败：$err"
-                    else "这个文件夹里没有 JPG / NEF，请重选 U 盘根目录"
+                    else "该目录中未找到照片，请重选 U 盘根目录"
                     storageFileCount.value = 0
                     return@post
                 }
@@ -5462,7 +5462,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** UI 用：相机时间偏差提醒（|差| > 3 分钟才出；null = 正常或没读到） */
     fun clockSkewNote(): String? = camClockSkewMin.value?.let { d ->
         if (Math.abs(d) < 3) null
-        else "相机时间比手机${if (d > 0) "快" else "慢"} ${Math.abs(d)} 分钟，建议在机上校时"
+        else "相机时间比手机${if (d > 0) "快" else "慢"} ${Math.abs(d)} 分钟，建议在机身校时"
     }
 
     /** 立即读一次相机时钟（连接成功 / 手动刷新时用） */
@@ -7005,7 +7005,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (!any) {
                 if (++paramsNullStreak >= 3 && connected) {
                     AppLog.w("GPhoto2", "参数连续 $paramsNullStreak 轮全空 → 判定会话已死")
-                    markSessionLost("参数读取连续失败（通道无响应）")
+                    markSessionLost("相机无响应")
                 }
             } else paramsNullStreak = 0
             mainHandler.post {
@@ -7328,14 +7328,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *  Wi-Fi 通道正常）→ USB 连接时直接灰置。与互斥同一策略：前置灰置 + 原因，不靠"点了报错"。 */
     private fun channelBlockHint(prop: Int): String? =
         if (connChannel.value == "usb" && (prop == 0xD06B || prop == 0xD20D))
-            "该参数仅在 Wi-Fi 通道可调（USB 通道下写入无效）" else null
+            "该项仅在 Wi-Fi 连接下可调" else null
 
     /** UI 用：该项是否因当前通道不支持而灰置 */
     fun enumChannelBlocked(prop: Int): Boolean = channelBlockHint(prop) != null
 
     /** UI 用：USB 通道下的参数禁用说明（null = 无需提示） */
     fun usbParamBlockNote(): String? =
-        if (connChannel.value == "usb") "USB 通道下「长曝降噪」「电子前帘」不可调，换 Wi-Fi 连接后可用" else null
+        if (connChannel.value == "usb") "USB 连接下「长曝降噪」和「电子前帘」暂不可调，改用 Wi-Fi 后可用" else null
 
     /** which 下标 → 属性码（P1 项 which>=100 按 ENUM_SPECS 顺序） */
     private fun propOfWhich(which: Int): Int? =
@@ -7380,22 +7380,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 else -> null
             }
             // ---- 驱动组（AutoISO 父项联动）----
-            8, 13 -> if (autoIsoOn.value != 1L) "AutoISO 未开启：先打开 AutoISO" else null
+            8, 13 -> if (autoIsoOn.value != 1L) "请先开启 AutoISO" else null
             // ---- 特效组（HDR/包围的子项联动）----
-            11 -> if (hdrOn) "HDR 已开启：动态 D-Lighting 与 HDR 不能同时用" else null
+            11 -> if (hdrOn) "HDR 开启时无法同时使用动态 D-Lighting" else null
             107, 108, 120 -> if (hdrOn) null else "HDR 未开启"
             110, 111, 121 -> if (brkOn) null else "包围曝光未开启"
             // ---- 快门机制 ----
-            105 -> if (silentOn) "静音拍摄已开启：防闪烁拍摄不可用" else null
+            105 -> if (silentOn) "静音拍摄开启时，防闪烁不可用" else null
             // ---- 对焦组 ----
             114 -> if (mfMode) "手动对焦(MF)下 AF 记忆不可用" else null
             115 -> if (mfMode) "手动对焦(MF)下低光照 AF 不可用" else null
-            116 -> if (!lvEnabled.value) "取景未开启：峰值对焦只在取景画面里生效" else null
+            116 -> if (!lvEnabled.value) "请先开启取景，峰值对焦仅在取景时生效" else null
             // ---- 驱动组 ----
             14 -> if (rm != null && rm != 2L && rm != 32784L)
-                "「${releaseModeLabel()}」下不连拍：连拍张数只在连拍模式生效" else null
+                "当前为「${releaseModeLabel()}」，连拍张数仅在连拍模式下生效" else null
             15 -> if (rm != null && rm != 32784L)
-                "「${releaseModeLabel()}」不是低速连拍：帧率只在 CL 下生效" else null
+                "低速连拍帧率仅在 CL 模式下生效" else null
             else -> null
         }
     }
@@ -8480,10 +8480,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val hint = when {
             rc == 0x201F -> {
                 paramsReadOnly.value = true
-                "Wi-Fi 连接下相机拒绝写参数（AccessDenied），请用 USB 连接调节"
+                "Wi-Fi 连接下相机不支持修改参数，请改用 USB 连接"
             }
             rc == 0x2019 -> "相机正忙，请稍后再试"
-            isPropCompatError(rc) -> "当前拍摄模式不允许调$name（请检查模式转盘/镜头光圈环）"
+            isPropCompatError(rc) -> "当前模式不支持调节$name，请检查模式转盘或镜头光圈环"
             else -> "$name 设置失败 (0x${(rc and 0xFFFF).toString(16)})"
         }
         mainHandler.post { paramHint.value = hint }
@@ -8583,8 +8583,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         code == 0x2019 -> "相机正忙，请稍后再拍"
         code == 0x2005 -> "当前模式不支持遥控快门"
         // 0x2002=GeneralError：AF 模式下实测为对焦未合焦被相机拒绝
-        code == 0x2002 && af -> "自动对焦未合焦，拍摄取消（可切直拍模式）"
-        code == 0x201D -> "直拍指令被相机拒绝 (0x201D)"
+        code == 0x2002 && af -> "未合焦，已取消拍摄（可改用直拍模式）"
+        code == 0x201D -> "相机拒绝了直拍指令 (0x201D)"
         code == -1 || code == -2 -> "拍摄失败：连接已中断"
         else -> "拍摄失败 (0x${(code and 0xFFFF).toString(16)})"
     }
@@ -9241,11 +9241,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun restartLvForLvProp(name: String) {
         mainHandler.post {
             if (!lvEnabled.value || !lvThreadRunning) {
-                flashHint("${name}已写入，重开取景后生效")
+                flashHint("已更新${name}，重新开启取景后生效")
                 return@post
             }
             cancelLvAutoRestart()
-            flashHint("${name}已写入，正在重开取景…", 3500)
+            flashHint("已更新${name}，正在重新开启取景…", 3500)
             applyLvEnabled(false)
             val job = Runnable {
                 lvRestartJob = null
@@ -9280,7 +9280,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 面板底部提示统一口径（步进失败原因 / Wi-Fi 只读兜底），主页面板与参数面板共用 */
     fun paramHintText(): String? =
-        paramHint.value ?: if (paramsReadOnly.value) "Wi-Fi 连接下相机参数只读，请用 USB 连接调节" else null
+        paramHint.value ?: if (paramsReadOnly.value) "Wi-Fi 连接下仅支持查看参数，请改用 USB 调节" else null
 
     /** 发布取景帧：同步刷新画面 + 记录实测宽高比。
      *  比例写进 `lvFrameAspect`（持久化）→ 下次进拍摄页在第一帧到达前就按正确比例铺框，
@@ -9369,7 +9369,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             mainHandler.post {
                 lvSupported.value = opened
                 lvActive.value = opened
-                lvText.value = if (opened) "正在连接取景…" else "当前连接通道不支持实时取景"
+                lvText.value = if (opened) "正在连接取景…" else "当前连接方式不支持实时取景"
             }
             AppLog.i("GPhoto2", "StartLiveView opened=$opened")
             if (!opened) {
@@ -9378,7 +9378,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val diag = lvProhibitText()
                 mainHandler.post {
                     lvSupported.value = false; lvActive.value = false
-                    lvText.value = diag ?: "当前连接通道不支持实时取景"
+                    lvText.value = diag ?: "当前连接方式不支持实时取景"
                 }
                 return@Thread
             }
@@ -9549,8 +9549,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (raw.size < 4) return null
         val v = java.nio.ByteBuffer.wrap(raw).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
         if (v == 0) return null
-        return if (v and 0x4000 != 0) "相机远控被占用：检查机身菜单/连接模式后重试"
-        else "起取景被机身拒绝（LV Prohibit=0x${v.toString(16).uppercase()}）"
+        return if (v and 0x4000 != 0) "相机远控已被占用，请检查机身连接设置后重试"
+        else "相机拒绝开启取景（0x${v.toString(16).uppercase()}）"
     }
 
     /** 单次 AF（0x90c1，仅取景态） */
@@ -9592,7 +9592,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 focusHint.value = when {
                     rc == 0x2019 -> "相机正忙，对焦稍后再试"
                     rc == -1 -> "对焦指令发送失败（连接异常）"
-                    rc == 0xA004 -> "机身 MF 档不接受 App 驱动对焦（请用镜头对焦环）"
+                    rc == 0xA004 -> "MF 档下不支持远程对焦，请使用镜头对焦环"
                     isPropCompatError(rc) -> "当前状态下不可对焦（0x${(rc and 0xFFFF).toString(16)}）"
                     else -> "手动对焦失败 (0x${(rc and 0xFFFF).toString(16)})"
                 }
@@ -9621,7 +9621,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        if (usbSession != null) { bubble("USB 通道不支持录像，请改用 Wi-Fi 连接"); return }
+        if (usbSession != null) { bubble("USB 连接暂不支持录像，请改用 Wi-Fi"); return }
         movieBusy = true
         Thread {
             try {
@@ -9630,14 +9630,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val mode = synchronized(camMutex) { readPropRaw(0xD1A6) }
                         ?.firstOrNull()?.toInt()?.and(0xFF)
                     mainHandler.post { setVideoMode(mode == 1) }
-                    if (mode != 1) { bubble("请把机身拨到视频档再录像"); return@Thread }
+                    if (mode != 1) { bubble("请先将相机切至视频档"); return@Thread }
                     // ② 录制禁止位图 bit14（0x4000=允许远控录像）
                     val bits = synchronized(camMutex) { readPropRaw(0xD0A4) }?.takeIf { it.size >= 4 }?.let {
                         (it[0].toLong() and 0xFF) or ((it[1].toLong() and 0xFF) shl 8) or
                             ((it[2].toLong() and 0xFF) shl 16) or ((it[3].toLong() and 0xFF) shl 24)
                     }
                     if (bits != null && bits and 0x4000L == 0L) {
-                        bubble("机身当前状态不允许远控录像"); return@Thread
+                        bubble("相机当前状态不支持远控录像"); return@Thread
                     }
                     // ③ 进远控应用模式：不进就别发 0x920A（否则 0xA004）
                     val (rcApp, _, _) = synchronized(camMutex) { rawOpAny(0x9435, intArrayOf(1)) }
@@ -9659,7 +9659,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             mainHandler.removeCallbacks(movieTick)
                             mainHandler.postDelayed(movieTick, 1000L)
                         }
-                        bubble("开始录像 · 影像保存在相机卡内")
+                        bubble("开始录像 · 保存至存储卡")
                     } else {
                         synchronized(camMutex) { rawOpAny(0x9435, intArrayOf(0)) }
                         bubble("录像启动失败 (0x%04x)".format(rc and 0xFFFF))
@@ -9669,7 +9669,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     mainHandler.post { resetMovieState() }
                     synchronized(camMutex) { rawOpAny(0x9435, intArrayOf(0)) }
                     if (rc == 0x2001) {
-                        bubble("录像已结束 · 影像保存在相机卡内")
+                        bubble("录像已结束 · 已保存至存储卡")
                         try { refreshCamStorage() } catch (_: Throwable) {}
                         // 停录后自动刷列表（用户 2026-10-22 要求）：相机要 1~2s 封装落盘，
                         // 之后新 MOV/MP4 才进 0x9434 表 → 交给统一的拍后刷新（Wi-Fi 走表差集轮询，
@@ -9996,7 +9996,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (prot > 0) {
                         if (ok > 0) append("；")
                         append(prot).append(" ").append(cu)
-                            .append("受保护已跳过（需在机身上取消「保护」后才能删除）")
+                            .append("已设保护并跳过，需在相机上取消保护后才能删除")
                     }
                     if (fail > 0) {
                         if (ok > 0 || prot > 0) append("；")
@@ -10043,7 +10043,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 deleteResult.value = buildString {
                     if (ok > 0) append("已删除 ").append(ok).append(" ").append(cu).append("；")
                     append(fail).append(" ").append(cu)
-                        .append("删除失败（卡上文件只读或已被移除）")
+                        .append("删除失败，文件可能已保护或已被移除")
                 }
                 AppLog.i("DL", "U 盘删除完成 ok=$ok fail=$fail / 共${plan.rows.size}")
             }
@@ -10158,7 +10158,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     failStreak++
                     AppLog.w("GPhoto2", "poll 失败 #$failStreak (t=+${(System.currentTimeMillis() - t0) / 1000}s)")
                     if (failStreak >= 3 && connected) {
-                        markSessionLost("心跳连续失败 $failStreak 次")
+                        markSessionLost("连接超时")
                         break
                     }
                 } else {
@@ -10185,7 +10185,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         failStreak++
                         AppLog.w("GPhoto2", "命令通道体检失败 rc=$hbRc → failStreak=$failStreak")
                         if (failStreak >= 3 && connected) {
-                            markSessionLost("命令通道无响应（事件通道仍在，但读写全失败）")
+                            markSessionLost("相机无响应")
                             break
                         }
                     }
@@ -10253,7 +10253,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun reconnStatusText(): String? = when (reconnStage.value) {
         "waiting" -> "${reconnCountdown.value} 秒后自动重连（第 ${reconnAttemptNo.value}/${RECONN_BACKOFF_MS.size} 次）"
         "connecting" -> "正在自动重连…（第 ${reconnAttemptNo.value}/${RECONN_BACKOFF_MS.size} 次）"
-        "exhausted" -> "自动重连 ${RECONN_BACKOFF_MS.size} 次均失败 · 点连接卡片手动重连"
+        "exhausted" -> "自动重连 ${RECONN_BACKOFF_MS.size} 次失败，请点击上方卡片手动连接"
         else -> null
     }
 
@@ -10434,7 +10434,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val cam = camNetwork ?: return          // 热点直连：与本机 Wi-Fi 无关
                 if (network != cam || !connected) return
                 AppLog.w("GPhoto2", "网络事件：相机所在 Wi-Fi 已断开 → 立即判失联")
-                mainHandler.post { markSessionLost("相机所在的 Wi-Fi 网络已断开") }
+                mainHandler.post { markSessionLost("相机 Wi-Fi 已断开") }
             }
 
             override fun onAvailable(network: android.net.Network) {
@@ -10487,7 +10487,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val ok = try {
                 synchronized(camMutex) { GPhoto2Bridge.nativeEventPollNative() == 0 }
             } catch (t: Throwable) { false }
-            if (!ok && connected) markSessionLost("回前台体检失败")
+            if (!ok && connected) markSessionLost("连接已失效")
         }.start()
     }
 

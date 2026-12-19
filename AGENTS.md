@@ -65,7 +65,7 @@ adb install -r app\build\outputs\apk\release\app-release.apk
 | --- | --- |
 | `--ez demo true` | 开启离线全功能演示模式（无需连接相机） |
 | `--ez exportlog true` | 导出 `AppLog` 诊断 zip 到系统 `下载/ShineMeow日志/` |
-| `--ez diag true` / `false` | 显隐设置页「性能/诊断」分区 |
+| `--ez diag true` / `false` | 显隐设置页「性能与诊断」分区 |
 | `--ez verblog true` / `false` | 开关详细日志（`V` 级逐帧/逐块写文件） |
 | `--ez overlays true` | 内存态开启直方图与峰值对焦 |
 | `--ei scanFrom 53546 --ei scanTo 53570` | 扫描十进制属性码区间的 `GetDevicePropDesc` |

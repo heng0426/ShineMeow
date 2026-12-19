@@ -110,7 +110,7 @@ class ApkDownloader(private val context: Context) {
         } catch (e: IOException) {
             coroutineContext.ensureActive()
             val msg = if (UpdateHttp.isBoundToUnvalidatedCameraNet(context)) {
-                "当前无外网（可能正连接相机 Wi-Fi），请切换网络后重试"
+                "当前无法访问外网（可能正连着相机 Wi-Fi），请切换网络后重试"
             } else {
                 "下载中断，请检查网络"
             }
