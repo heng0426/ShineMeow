@@ -426,4 +426,20 @@ object UiSpec {
      *  USB 整包模式每 64KB 回调一次（50MB ≈ 800 次），不节流会让下载页整页重组。
      *  250ms 与速度刷新同频，配合 500ms 线性补间，进度条能完整跑完动画。 */
     var PROGRESS_THROTTLE_MS = 250L
+
+    /* ---------- 应用内升级（UpdateDialog / 设置·关于 / 顶栏设置角标） ---------- */
+    /** 主页顶栏设置齿轮右上角的新版本提示圆点尺寸与内缩 */
+    val UPDATE_BADGE_DOT = 7.dp
+    val UPDATE_BADGE_INSET = 4.dp
+    /** 新版本徽章配色：跟随当前配色主题主色 */
+    fun updateBadge(dark: Boolean) = accent(dark)
+    /** 升级弹窗内部内容间距、进度间距与更新日志滚动区上限 */
+    val UPDATE_DIALOG_GAP = 10.dp
+    val UPDATE_PROGRESS_GAP = 12.dp
+    val UPDATE_CHANGELOG_GAP = 6.dp
+    val UPDATE_CHANGELOG_MAX_H = 200.dp
+    val UPDATE_BULLET_GAP = 6.dp
+    val UPDATE_ACTION_GAP = 8.dp
+    val UPDATE_TAG_HPAD = 6.dp
+    val UPDATE_TAG_VPAD = 2.dp
 }

@@ -4,7 +4,7 @@
 
 - 实测机型：Nikon Z 6_2（`feat/z52` 独立分支含 Z5 适配）
 - 运行环境：Android 9+（`minSdk 28` / `targetSdk 37`），仅 `arm64-v8a`
-- 当前版本：`v1.2.0`（`versionCode 2`）
+- 当前版本：`v1.3.0`（`versionCode 3`）
 
 ---
 
@@ -32,7 +32,8 @@
 - **拍照与视频双套参数面板**：基于真机 `GetDevicePropDesc` 动态枚举与写后读回验证，支持 `0x4006` 事件驱动同步与互斥/档位联动灰置；照片档支持按住大快门连拍与机身快门拍摄自动刷新，视频档支持 Wi-Fi 通道启停录像（`0x9435` + `0x920A/B`）。
 - **相机时钟偏差提醒**：连接后比对 `0x5011`，与手机相差 ≥3 分钟给出提示。
 
-### 诊断与离线演练
+### 诊断、更新与离线演练
+- **应用内更新**：基于 GitHub Releases（`update.json` + `shinemeow.apk`），支持直连 / `api.github.com` 双通道回落与通道记忆、HTTP `Range` 断点续传、四重校验（大小 / SHA-256 / 包名与版本号 / 签名指纹）、前置安装授权与 Android 10+ 导出到「下载/ShineMeow」兜底；支持启动 24h 节流静默检查（仅主页设置齿轮角标提示，不打断连接与拍图）以及相机 Wi-Fi 绑定态下的公网选路绕行。
 - **可导出运行日志 `AppLog`**：异步落盘（单条 ~5µs）、内存 5000 行环形缓冲、崩溃现场留档（含崩溃前 80 行）与主线程 ANR 看门狗；在 设置 → 关于 连点版本号 6 次可展开「性能/诊断」分区导出日志包（详见 [docs/logging.md](docs/logging.md)）。
 - **全功能演示模式**：离线模拟照片网格、参数读写、动态实时取景、水平仪、直方图/峰值、拍摄与下载压测。
 
@@ -55,6 +56,7 @@ ShineMeow/
 ├── docs/                        # 整合后的架构、坑点、路线图、日志、Native 构建与协议参考文档
 ├── tools/perf_test.sh           # 离线演示模式流畅度自动化测试脚本
 ├── AGENTS.md                    # 项目级工程红线与 AI 协作指南
+├── version.properties           # 版本号、仓库与更新日志唯一真源（驱动 APK 与 update.json 生成）
 └── build.gradle.kts / settings.gradle.kts / gradle.properties / gradlew(.bat)
 ```
 
@@ -80,6 +82,9 @@ ShineMeow/
 # Release 包（推荐用于性能/流畅度测试，AOT 编译明显更顺滑）
 .\gradlew.bat assembleRelease
 # 产物：app\build\outputs\apk\release\app-release.apk
+
+# 发布产物一键出包（同步生成 dist/shinemeow.apk、dist/拾影喵-v<版本>.apk 与 dist/update.json）
+.\gradlew.bat :app:releaseArtifacts
 ```
 
 安装到真机：

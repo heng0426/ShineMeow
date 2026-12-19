@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 日志导出用：只暴露 cacheDir/logs（打包好的 zip）与 filesDir（崩溃记录） -->
+<!-- 日志导出与升级包安装用：暴露 cacheDir/logs（日志 zip）、cacheDir/update（已校验 APK）与 filesDir -->
 <paths>
     <cache-path name="log_exports" path="logs/" />
+    <cache-path name="update" path="update/" />
     <files-path name="app_files" path="." />
 </paths>
