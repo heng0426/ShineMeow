@@ -21,7 +21,7 @@ class UpdateRepository(private val context: Context) {
     private val downloader = ApkDownloader(context)
 
     suspend fun check(): CheckResult {
-        val manifest = UpdateChecker.fetch(context)
+        val manifest = UpdateChecker.fetch(context) ?: return CheckResult.UpToDate
         return evaluateManifest(manifest, currentVersionCode(), Build.VERSION.SDK_INT)
     }
 

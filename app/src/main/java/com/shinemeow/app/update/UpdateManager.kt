@@ -544,6 +544,20 @@ object UpdateManager {
         if (known == null) return false
         return known.versionCode > installedVersionCode && known.versionCode != skippedVersion
     }
+
+    /**
+     * 是否弹出升级模态框：
+     * - 无更新（UpToDate / Incompatible）与检查阶段失败（Failed 且 manifest == null）均不弹窗，
+     *   在「设置 → 关于」行内就地提示即可；
+     * - 仅发现新版本、下载校验中（未隐藏）、缺安装授权及安装链路失败时弹窗。
+     */
+    internal fun shouldShowDialog(state: UpdateState, progressHidden: Boolean): Boolean = when (state) {
+        is UpdateState.Available -> true
+        is UpdateState.Working -> !progressHidden
+        is UpdateState.NeedsPermission -> true
+        is UpdateState.Failed -> state.manifest != null
+        else -> false
+    }
 }
 
 internal fun formatUpdateSize(bytes: Long): String {
