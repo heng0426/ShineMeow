@@ -16,7 +16,9 @@ UI 层按页面拆为 `MainActivity` 扩展函数文件（`internal fun MainActi
 | `MainActivity.kt` | ~3.3k 行 | Activity 宿主（`singleTask`）+ `MainScreen`（三卡连接页 / 紧凑重连条 / 双模式网格 / 筛选 / 多选浮层 / 相机时钟提醒条）+ 毛玻璃系统 `glassBackdropModifier` + `followGrid` 锚点跟随 + 悬浮快门球 + 全部 adb 诊断入口接线 |
 | `RemoteScreen.kt` | ~1.7k 行 | 遥控拍摄页：磨砂半透背景、持久化取景框比例动画、`FinderBadge`/`ModeGlyphBadge`、顶栏（关闭/电池/取景/构图/直方图/峰值）、互斥面板（照片参数/视频参数/构图/对焦/直方图/峰值）与底行大快门/REC |
 | `GridParts.kt` | ~1.5k 行 | 合并/单格 Cell、`CanvasBadge`、`ProtBadge`、置顶日期胶囊、筛选面板、Popup 日期选择器、自绘像素空间快速滚动条（`GridScrollGeo` / `GridScrollbarOverlay` / `rememberThumbDragModifier`） |
-| `SettingsScreens.kt` | ~1.3k 行 | 设置页与全部组件（外观/传输/存储统计与整理/关于/默认隐藏的性能诊断五组） |
+| `SettingsScreens.kt` | ~1.4k 行 | 设置页与全部组件（外观/传输/存储统计与整理/关于与软件更新/默认隐藏的性能诊断五组） |
+| `UpdateDialog.kt` | ~295 行 | 毛玻璃应用内升级弹窗（发现新版本 / 断点下载校验进度 / 授权引导 / 失败重试与导出，含活跃传输/录像冲突提示） |
+| `update/*.kt` | ~1.7k 行 | 应用内升级核心引擎：配置与清单（`UpdateConfig`/`UpdateManifest`）、独立持久化（`UpdateStore`）、相机绑定绕行公网选路（`UpdateHttp`）、双通道检查（`UpdateChecker`）、断点下载（`ApkDownloader`）、四重校验（`ApkVerifier`）、前台 `ACTION_VIEW` 安装（`ApkInstaller`）、Android 10+ 导出兜底（`ApkExporter`）与状态机编排（`UpdateRepository`/`UpdateManager`） |
 | `UsbPtpSession.kt` | ~980 行 | USB 通道：纯 Kotlin 自研 PTP over USB bulk、`0x9434` 快路径、OpenSession 三段自愈（含 `0x66` Reset）、`0x101B` 分块读、删除/容量/拍照/取景/事件/通用 `rawOpWithData` |
 | `DownloadsQueue.kt` | ~940 行 | 下载队列侧板、总览卡、轻量手势划走（`DismissibleQueueRow` 同时驱动滑出+塌缩+淡出）与两段式全部取消 |
 | `PreviewPagers.kt` | ~940 行 | 合并/单格式全屏预览 Pager、缩放手势、EXIF 胶囊、视频占位防跳动与删除入口 |
@@ -105,6 +107,7 @@ UI 层按页面拆为 `MainActivity` 扩展函数文件（`internal fun MainActi
   - **视频模式（`0xD1A6`）**：独立 `VIDEO_SPECS`（20 项）、独立 `videoState` 与首次切视频档拉取的 `videoDescCache`；切档时先读齐参数再切 UI 防数值跳动；大按钮切为 REC，仅 Wi-Fi 支持录像（`0x9435[1]` → `0x920A` → `0x920B` → `0x9435[0]`）。
   - **机身快门拍摄刷新**：USB `0x400D` / Wi-Fi 事件台账防抖后经 `0x9434` 差集增量插行；按住大快门支持 App 端连拍（首张按设置 AF，后续 `0x9207` 直拍，上限取 `0xD069`）。
 - **相机时钟检查**：连接后读 `0x5011`（跳过 1B 长度前缀，UTF-16LE）与手机比对，偏差 ≥3 分钟在列表顶栏下提醒（不自动改时）。
+- **应用内升级（`update/` + `UpdateDialog.kt`）**：版本真源收口到根目录 `version.properties`，由 `:app:releaseArtifacts` 同步产出 `dist/shinemeow.apk` 与 `dist/update.json`。客户端支持直连 / `api.github.com` 双通道记忆回落、启动 24h 节流静默检查（仅亮主页齿轮角标，USB 拉起与演示模式让位）、相机 AP `bindProcessToNetwork` 下的公网 `Network.openConnection` 绕行、Range 断点续传、四重安装前校验（大小 / SHA-256 / 包名版本号 / 签名指纹）、前台 Activity `ACTION_VIEW + FileProvider`（`cacheDir/update/`）覆盖安装，以及 Android 10+ MediaStore 导出到「下载/ShineMeow」兜底；升级状态独立存 `update_prefs`（交接关键位用 `commit()` 同步落盘）。
 
 ---
 
@@ -132,5 +135,5 @@ UI 层按页面拆为 `MainActivity` 扩展函数文件（`internal fun MainActi
 ## 6. 离线演示模式与诊断入口
 
 - **演示模式（`--ez demo true`）**：底层注入假照片网格（200/886/3000 张）、假属性存储与能力表（完整跑通重试与读回验证链）、1200×800（3:2）动态假取景帧 + 同步水平仪 + 假拍摄落卡 + 假下载压测（默认 0.3s/张）。
-- **主要诊断 Extra**（均在 `MainActivity.onCreate` 与 `onNewIntent` 双处注册）：`demo`、`exportlog`、`diag`、`verblog`、`fps`、`overlays`、`overlayprobe`、`anchorprobe`、`census`、`dircensus`、`openshoot`、`scanFrom`/`scanTo`、`setProp`/`setVal`、`dropsession`、`toolboxprobe`、`eventprobe`、`videoprobe`、`videorec`、`videodump`、`appmode`、`videowrite`、`sbm`/`sbf`、`dbgpanel`、`dbg_nosb`/`dbg_noanim`/`dbg_nopill`/`dbg_nochrome`/`dbg_noimg`、`dbgscroll`。
+- **主要诊断 Extra**（均在 `MainActivity.onCreate` 与 `onNewIntent` 双处注册）：`demo`、`exportlog`、`checkupdate`、`diag`、`verblog`、`fps`、`overlays`、`overlayprobe`、`anchorprobe`、`census`、`dircensus`、`openshoot`、`scanFrom`/`scanTo`、`setProp`/`setVal`、`dropsession`、`toolboxprobe`、`eventprobe`、`videoprobe`、`videorec`、`videodump`、`appmode`、`videowrite`、`sbm`/`sbf`、`dbgpanel`、`dbg_nosb`/`dbg_noanim`/`dbg_nopill`/`dbg_nochrome`/`dbg_noimg`、`dbgscroll`。
 - **Debug 专属性能广播**：`com.shinemeow.app.PERF`（支持 `reset`/`select`/`clear`/`enqueue`/`download`/`stopdl`/`pace`/`step`/`tween`/`throttle`/`openDownloads`/`openSettings`/`dump`，参见 `tools/perf_test.sh`）。

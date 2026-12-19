@@ -1,6 +1,7 @@
 # Gradle & build outputs
 .gradle/
 **/build/
+dist/
 buildSrc/.gradle/
 captures/
 .externalNativeBuild/

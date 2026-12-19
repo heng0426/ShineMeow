@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -132,6 +133,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -203,6 +205,9 @@ import androidx.compose.ui.unit.toIntSize
 import androidx.core.content.ContextCompat
 import com.shinemeow.app.ui.theme.ShineMeowTheme
 import com.shinemeow.app.ui.theme.TNUM
+import com.shinemeow.app.update.ApkInstaller
+import com.shinemeow.app.update.UpdateManager
+import com.shinemeow.app.update.UpdateState
 import kotlinx.coroutines.Dispatchers
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -265,6 +270,12 @@ class MainActivity : ComponentActivity() {
 
     private val notifPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /** 应用内升级：从系统「安装未知应用」授权页返回后自动继续安装 */
+    private val updatePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            UpdateManager.installAfterPermission(this)
+        }
 
     /** 空目录清理授权：选相册根目录（如 Pictures）。系统不允许 App 删除"不是自己创建"的目录，
      *  只有 SAF 授权后才能清理 MediaStore 目录树下的空文件夹（2026-10-24 实测确认）。 */
@@ -463,6 +474,8 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra("appmode", false)) vm.runAppModeProbe()
         // R15 写入实测：--ez videowrite true（视频参数逐项试写+还原，结果看「视频写入」）
         if (intent.getBooleanExtra("videowrite", false)) vm.runVideoWriteProbe()
+        // 演示/诊断：--ez checkupdate true 触发手动检查更新
+        if (intent.getBooleanExtra("checkupdate", false)) UpdateManager.check()
         // 插线拉起（singleTask 复用实例）：intent 携带 USB 设备时走与 ATTACHED 广播
         // 相同的连接路径（VM 内 connecting/connected 守卫保证幂等，双触发只连一次）
         vm.handleUsbLaunchIntent(intent)
@@ -543,6 +556,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // 日志设施要最先起：后面的初始化（USB 扫描、VM 构造）产生的日志都要能落盘
         AppLog.init(this)
+        UpdateManager.init(this)
+        UpdateManager.attachActivity(this)
         enableEdgeToEdge()
         // ===== 诊断：主线程慢消息打点 =====
         // 每帧卡在哪一句话，只能靠这个：Looper 的 message logging 会给出
@@ -601,6 +616,8 @@ class MainActivity : ComponentActivity() {
             if (i.getBooleanExtra("logbench", false)) vm.runLogBench()
             // 日志导出：--ez exportlog true（保存到 下载/ShineMeow日志/，路径见 logcat「LOG」）
             if (i.getBooleanExtra("exportlog", false)) exportLogs(saveToDownloads = true)
+            // 检查更新诊断：--ez checkupdate true（与设置页手动检查同链路）
+            if (i.getBooleanExtra("checkupdate", false)) UpdateManager.check()
             // 崩溃捕获自检：--ez crashlog true（故意抛后台未捕获异常，验证 crash 文件与栈；会杀掉进程）
             if (i.getBooleanExtra("crashlog", false)) {
                 Thread {
@@ -636,6 +653,13 @@ class MainActivity : ComponentActivity() {
         // 冷启动插线拉起：intent 携带 USB 设备时直接走连接路径（与 onNewIntent 同款幂等），
         // 不依赖 VM init 的 800ms 扫描兜底
         vm.handleUsbLaunchIntent(intent)
+        // 启动静默检查更新（24h 节流，仅亮齿轮角标不弹窗；USB 插线拉起或演示模式时让位不抢占）
+        if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED &&
+            intent?.getBooleanExtra("demo", false) != true &&
+            intent?.getBooleanExtra("checkupdate", false) != true
+        ) {
+            UpdateManager.maybeAutoCheck()
+        }
         // 请求最高刷新率：HyperOS「智能刷新率」把无帧率声明的应用归入 normal=60Hz 档，
         // 照片网格滑动会被锁 60fps（实测 framestats：janky≈0 但帧距被 vsync 节拍钉在 ~20ms）。
         // 显式投票同分辨率的最高刷新模式（120Hz），浏览照片属高频交互，值得这点功耗。
@@ -697,9 +721,12 @@ class MainActivity : ComponentActivity() {
         // 回前台体检：后台期间会话可能已被相机/系统掐掉（VM 状态跨重建存活，体检保证真实）
         vm.resumeHealthCheck()
         vm.refreshHotspot()   // 从热点设置页返回时立即刷新提示卡状态
+        // 应用内升级：授权返回自动继续、安装返回按版本号自证成败
+        UpdateManager.onAppResumed(this)
     }
 
     override fun onDestroy() {
+        UpdateManager.detachActivity(this)
         // 仅真正退出时清理；MIUI 销毁重建 Activity 时 VM（和相机会话）继续存活
         if (isFinishing) vm.shutdown()
         super.onDestroy()
@@ -709,6 +736,20 @@ class MainActivity : ComponentActivity() {
     private fun MainScreen() {
         val prefs = LocalContext.current.getSharedPreferences("cfg", Context.MODE_PRIVATE)
         val scope = rememberCoroutineScope()
+        val updateState by UpdateManager.state.collectAsState()
+        val knownUpdate by UpdateManager.known.collectAsState()
+        val updateProgressHidden by UpdateManager.progressHidden.collectAsState()
+        val updateSkippedVer by UpdateManager.skippedVersion.collectAsState()
+        val currentVerCode = remember { ApkInstaller.currentVersionCode(this@MainActivity) }
+        val hasUnseenUpdate = UpdateManager.hasUnseenUpdate(knownUpdate, currentVerCode, updateSkippedVer)
+        LaunchedEffect(Unit) {
+            UpdateManager.consumeStartupMessage()?.let { msg ->
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+            }
+            UpdateManager.messages.collect { msg ->
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+            }
+        }
         var showSettings by remember { mutableStateOf(false) }
         // 设置页滚动位置：状态提到面板之外持有（面板关闭即离开组合，内部的 rememberScrollState
         // 会随之销毁 → 原来每次进设置都回到顶部）。rememberScrollState 内部是 rememberSaveable
@@ -1082,6 +1123,16 @@ class MainActivity : ComponentActivity() {
                         contentAlignment = Alignment.Center
                     ) {
                         GearIcon(MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (hasUnseenUpdate) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(UiSpec.UPDATE_BADGE_INSET)
+                                    .size(UiSpec.UPDATE_BADGE_DOT)
+                                    .clip(CircleShape)
+                                    .background(UiSpec.updateBadge(vm.darkModeOn))
+                            )
+                        }
                     }
                     // U 盘入口回到主页连接区卡片，不在顶栏占位置
                     if (photoRows.isNotEmpty()) {
@@ -2304,6 +2355,33 @@ class MainActivity : ComponentActivity() {
                             }
                         }) { Text("仍然连接") }
                     }
+                )
+            }
+            // 应用内升级弹窗：发现新版本 / 下载校验进度 / 安装授权引导 / 失败重试与导出
+            val showWorkingUpdate = updateState is UpdateState.Working && !updateProgressHidden
+            if (updateState is UpdateState.Available ||
+                showWorkingUpdate ||
+                updateState is UpdateState.NeedsPermission ||
+                updateState is UpdateState.Failed
+            ) {
+                UpdateDialog(
+                    state = updateState,
+                    hasActiveTask = vm.downloads.activeCount > 0 || vm.movieRecording.value,
+                    onInstall = { UpdateManager.install(it, this@MainActivity) },
+                    onLater = { UpdateManager.dismiss() },
+                    onSkip = { UpdateManager.skip() },
+                    onCancel = { UpdateManager.cancelDownload() },
+                    onHideProgress = { UpdateManager.hideProgress() },
+                    onRetry = {
+                        val manifest = (updateState as? UpdateState.Failed)?.manifest
+                        if (manifest != null) UpdateManager.install(manifest, this@MainActivity)
+                        else UpdateManager.check()
+                    },
+                    onManualInstall = { UpdateManager.installManually() },
+                    onOpenPermission = {
+                        updatePermissionLauncher.launch(ApkInstaller.permissionIntent(this@MainActivity))
+                    },
+                    onClose = { UpdateManager.dismiss() },
                 )
             }
             // 设置：从左侧滑出的卡片式玻璃面板（蒙层点击关闭，主界面保持清晰，

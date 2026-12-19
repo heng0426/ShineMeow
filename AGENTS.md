@@ -15,7 +15,7 @@
 | 语言 / UI | Kotlin `2.2.10` + Jetpack Compose（BOM `2024.12.01`，Material 3） |
 | 构建链 | AGP `9.4.1` · Gradle `9.7.1`（Wrapper）· JDK `21`（`gradle/gradle-daemon-jvm.properties` 锁定） |
 | Native | NDK `30.0.16248370` · CMake `4.1.2` · 预编译 16KB 页对齐 `libgphoto2`（`app/libs/gphoto2/arm64-v8a/`） |
-| 版本真源 | `app/build.gradle.kts`（`AppLog` 与设置页均从 `PackageInfo` 动态读取） |
+| 版本真源 | 根目录 `version.properties`（`app/build.gradle.kts` 读取并驱动 `releaseArtifacts`；`AppLog` 与设置页从 `PackageInfo` 动态读取） |
 
 ---
 
@@ -51,6 +51,8 @@
 # Debug / Release 构建（在仓库根目录执行，依赖已配置的 JAVA_HOME / ANDROID_HOME / GRADLE_USER_HOME / ANDROID_USER_HOME）
 .\gradlew.bat assembleDebug --console=plain
 .\gradlew.bat assembleRelease --console=plain
+# 发布产物一键出包（生成 dist/shinemeow.apk、dist/拾影喵-v<版本>.apk、dist/update.json）
+.\gradlew.bat :app:releaseArtifacts --console=plain
 
 # 覆盖装机（Release 使用根目录 keystore.properties 指定的正式发布证书；
 # 与 Debug 证书不同，从 Debug 或旧自测包切换需先卸载一次，同证书 Release 可直接覆盖升级）
@@ -70,6 +72,7 @@ adb install -r app\build\outputs\apk\release\app-release.apk
 | `--ei setProp 53353 --ei setVal 171` | 按十进制属性码写入单个值（需先确认还原值） |
 | `--ez eventprobe true` | 60 秒全量监听相机推送事件（期间勿再触发 `am start`） |
 | `--ez dropsession true` | 模拟失联以验证 Wi-Fi 自动重连 |
+| `--ez checkupdate true` | 触发应用内手动检查更新（与「设置 → 关于」同链路） |
 
 ---
 

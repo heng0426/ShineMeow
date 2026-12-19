@@ -116,6 +116,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.derivedStateOf
@@ -161,6 +162,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.shinemeow.app.ui.theme.ShineMeowTheme
 import com.shinemeow.app.ui.theme.TNUM
+import com.shinemeow.app.update.ApkInstaller
+import com.shinemeow.app.update.UpdateManager
+import com.shinemeow.app.update.UpdateManifest
+import com.shinemeow.app.update.UpdateState
+import com.shinemeow.app.update.UpdateStore
 import kotlinx.coroutines.Dispatchers
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
@@ -930,8 +936,133 @@ internal fun MainActivity.SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                SettingsDivider()
+                // 应用内检查更新：独立于「版本」行，不干扰上方连点 6 次展开诊断的彩蛋
+                val updateState by UpdateManager.state.collectAsState()
+                val knownUpdate by UpdateManager.known.collectAsState()
+                val updateManualReady by UpdateManager.manualReady.collectAsState()
+                val currentVerCode = remember { ApkInstaller.currentVersionCode(ctx) }
+                val pendingUpdate = knownUpdate?.takeIf { it.versionCode > currentVerCode }
+                val updateBusy = updateState is UpdateState.Checking || updateState is UpdateState.Working
+                val lastCheckAt = remember(updateState) { UpdateStore.lastCheckAt(ctx) }
+                var autoCheckOn by remember { mutableStateOf(UpdateStore.autoCheckEnabled(ctx)) }
+                val accent = UiSpec.accent(vm.darkModeOn)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (updateBusy) Modifier else Modifier.clickable { UpdateManager.check() })
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpec.UPDATE_ACTION_GAP),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(UiSpec.UPDATE_ACTION_GAP)
+                        ) {
+                            Text(
+                                "软件更新",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (pendingUpdate != null) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(UiSpec.ROUND_SMALL))
+                                        .background(accent.copy(alpha = UiSpec.PILL_TINT))
+                                        .padding(
+                                            horizontal = UiSpec.UPDATE_TAG_HPAD,
+                                            vertical = UiSpec.UPDATE_TAG_VPAD
+                                        )
+                                ) {
+                                    Text(
+                                        "新版本 ${pendingUpdate.versionName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accent
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            updateStatusSummary(updateState, pendingUpdate, lastCheckAt),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    when {
+                        updateState is UpdateState.Working && (updateState as UpdateState.Working).canCancel -> {
+                            ActionPill("查看进度") { UpdateManager.showProgress() }
+                        }
+                        pendingUpdate != null && !updateBusy -> {
+                            ActionPill("更新") { UpdateManager.openAvailable(pendingUpdate) }
+                        }
+                        else -> {
+                            ActionPill(if (updateState is UpdateState.Checking) "检查中" else "检查更新") {
+                                if (!updateBusy) UpdateManager.check()
+                            }
+                        }
+                    }
+                }
+                if (pendingUpdate != null && updateManualReady && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    SettingsDivider()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpec.UPDATE_ACTION_GAP),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "手动安装兜底",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "将已校验安装包导出到「下载/ShineMeow」，在文件管理中点击安装",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        ActionPill("导出安装包") { UpdateManager.installManually() }
+                    }
+                }
+                SettingsDivider()
+                SettingSwitch(
+                    title = "启动时自动检查更新",
+                    subtitle = "每日最多静默检查一次，仅做角标提示不自动下载",
+                    checked = autoCheckOn,
+                    onChange = {
+                        autoCheckOn = it
+                        UpdateStore.setAutoCheckEnabled(ctx, it)
+                    }
+                )
             }
             }
+        }
+    }
+
+    private fun updateStatusSummary(
+        state: UpdateState,
+        pending: UpdateManifest?,
+        lastCheckAt: Long,
+    ): String {
+        val last = if (lastCheckAt > 0L) {
+            "上次检查 " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA)
+                .format(java.util.Date(lastCheckAt))
+        } else {
+            "尚未检查"
+        }
+        return when (state) {
+            is UpdateState.Checking -> "正在检查更新…"
+            is UpdateState.UpToDate -> "已是最新版本 · $last"
+            is UpdateState.Incompatible -> "发现 ${state.manifest.versionName}（需更高 Android 版本）"
+            is UpdateState.Available -> "发现新版本 ${state.manifest.versionName}"
+            is UpdateState.Working -> if (state.phase == "正在下载") "下载中 ${state.progress}%" else state.phase
+            is UpdateState.NeedsPermission -> "待授权「安装未知应用」"
+            is UpdateState.Installing -> "正在安装…"
+            is UpdateState.Failed -> "检查或更新未完成 · $last"
+            else -> if (pending != null) "发现新版本 ${pending.versionName} · $last" else last
         }
     }
 
