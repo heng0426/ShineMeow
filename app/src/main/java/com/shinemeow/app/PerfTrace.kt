@@ -57,10 +57,20 @@ object PerfTrace {
         if (hz > 0f) periodNs = (1_000_000_000f / hz).toLong().coerceIn(4_000_000L, 33_000_000L)
         if (started || Looper.myLooper() != Looper.getMainLooper()) return
         started = true
+        lastNs = 0L
         Choreographer.getInstance().postFrameCallback(callback)
     }
 
+    /** 停止帧率采样：无 HUD / 诊断页需求时释放 Choreographer 回调 */
+    fun detach() {
+        if (!started || Looper.myLooper() != Looper.getMainLooper()) return
+        started = false
+        lastNs = 0L
+        Choreographer.getInstance().removeFrameCallback(callback)
+    }
+
     private fun onFrame(ns: Long) {
+        if (!started) return
         if (lastNs != 0L) {
             val d = ns - lastNs
             durations[head] = d

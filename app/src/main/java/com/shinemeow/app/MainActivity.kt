@@ -267,16 +267,13 @@ class MainActivity : ComponentActivity() {
         set(value) { vm.uiLog = value }
 
     /** Android 17 (API 37) 的 ACCESS_LOCAL_NETWORK 是运行时权限，先申请再连接 */
-    private val localNetPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            lastPermissionGranted = granted
-        }
-    private var lastPermissionGranted = false
     private var pendingAction: (() -> Unit)? = null
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) pendingAction?.invoke()
+            val act = pendingAction
+            pendingAction = null
+            if (granted) act?.invoke()
             else vm.uiLog = "缺少本地网络权限，无法连接相机"
         }
 
@@ -388,7 +385,7 @@ class MainActivity : ComponentActivity() {
             action()
         } else {
             pendingAction = action
-            localNetPermissionLauncher.launch(perm)
+            permissionLauncher.launch(perm)
         }
     }
 
@@ -432,57 +429,67 @@ class MainActivity : ComponentActivity() {
         }.apply { isDaemon = true; name = "log-export"; start() }
     }
 
+    /** 统一处理诊断/自动化 Intent extras（onCreate 与 onNewIntent 共用，防止双处漂移）。
+     *  只读/无害诊断在 Release 保持可用；会写相机属性、拍片录像、改写调试视图或触发崩溃的入口
+     *  仅在 Debug 包或已开启设置页「性能与诊断」分区时生效。 */
+    private fun handleDiagIntent(intent: Intent?) {
+        val i = intent ?: return
+        if (i.getBooleanExtra("demo", false)) vm.setDemoMode(true)
+        if (i.getBooleanExtra("overlays", false)) vm.debugEnableOverlays()
+        if (i.getBooleanExtra("overlayprobe", false)) vm.runOverlayProbe()
+        if (i.getBooleanExtra("anchorprobe", false)) vm.runAnchorProbe()
+        if (i.hasExtra("verblog")) vm.setVerboseLog(i.getBooleanExtra("verblog", false))
+        if (i.hasExtra("fps")) vm.setShowFps(i.getBooleanExtra("fps", false))
+        if (i.hasExtra("diag")) vm.setDiagVisible(i.getBooleanExtra("diag", false))
+        i.getIntExtra("sbm", -1).takeIf { it > 0 }?.let { vm.setSbMidStep(it) }
+        i.getIntExtra("sbf", -1).takeIf { it > 0 }?.let { vm.setSbFastStep(it) }
+        i.getIntExtra("democount", -1).takeIf { it > 0 }?.let { vm.setDemoCount(it) }
+        if (i.getBooleanExtra("exportlog", false)) exportLogs(saveToDownloads = true)
+        if (i.getBooleanExtra("checkupdate", false)) UpdateManager.check()
+        if (i.getBooleanExtra("census", false)) vm.runPropCensus()
+        if (i.getBooleanExtra("dircensus", false)) vm.dumpDirCensus()
+        val sf = i.getIntExtra("scanFrom", -1)
+        val st = i.getIntExtra("scanTo", -1)
+        if (sf > 0 && st >= sf) vm.runPropScan(sf, st)
+        if (i.getBooleanExtra("dropsession", false)) vm.debugDropSession()
+        if (i.getBooleanExtra("toolboxprobe", false)) vm.runToolboxProbe()
+        if (i.getBooleanExtra("eventprobe", false)) vm.runEventProbe()
+        if (i.getBooleanExtra("videoprobe", false)) vm.runVideoProbe()
+        if (i.getBooleanExtra("videodump", false)) vm.runVideoDump()
+        if (i.getBooleanExtra("appmode", false)) vm.runAppModeProbe()
+
+        val allowDanger = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) ||
+            vm.diagVisible.value
+        if (!allowDanger) return
+
+        if (i.hasExtra("dbg_nosb")) vm.dbgNoScrollbar.value = i.getBooleanExtra("dbg_nosb", false)
+        if (i.hasExtra("dbg_noanim")) vm.dbgNoAnimItem.value = i.getBooleanExtra("dbg_noanim", false)
+        if (i.hasExtra("dbg_nopill")) vm.dbgNoPill.value = i.getBooleanExtra("dbg_nopill", false)
+        if (i.hasExtra("dbg_nochrome")) vm.dbgNoChrome.value = i.getBooleanExtra("dbg_nochrome", false)
+        if (i.hasExtra("dbg_noimg")) vm.dbgNoImage.value = i.getBooleanExtra("dbg_noimg", false)
+        if (i.getBooleanExtra("dbgpanel", false)) {
+            DbgPerf.available = true
+            DbgPerf.install()
+        }
+        if (i.hasExtra("dbgscroll")) DbgPerf.autoScroll = i.getBooleanExtra("dbgscroll", false)
+        if (i.getBooleanExtra("logbench", false)) vm.runLogBench()
+        if (i.getBooleanExtra("crashlog", false)) {
+            Thread {
+                throw RuntimeException("AppLog 崩溃自检（--ez crashlog 触发，非真实 bug）")
+            }.apply { name = "crash-selftest"; start() }
+        }
+        if (i.getBooleanExtra("openshoot", false)) vm.runOpenShootProbe()
+        val sp = i.getIntExtra("setProp", -1)
+        val sv = i.getIntExtra("setVal", -1)
+        if (sp > 0 && sv >= 0) vm.runPropWrite(sp, sv.toLong())
+        if (i.getBooleanExtra("videorec", false)) vm.runVideoRecTest()
+        if (i.getBooleanExtra("videowrite", false)) vm.runVideoWriteProbe()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("demo", false)) vm.setDemoMode(true)
-        // 取景叠加诊断：--ez overlays true（内存态开亮度直方图 + 峰值，不写 prefs）
-        if (intent.getBooleanExtra("overlays", false)) vm.debugEnableOverlays()
-        // 叠加算路自检：--ez overlayprobe true（结果看 logcat「叠加自检」）
-        if (intent.getBooleanExtra("overlayprobe", false)) vm.runOverlayProbe()
-        // 切视图锚点自检：--ez anchorprobe true（搜「锚点自检」）
-        if (intent.getBooleanExtra("anchorprobe", false)) vm.runAnchorProbe()
-        // 日志导出：--ez exportlog true（存到 下载/ShineMeow日志/）
-        if (intent.getBooleanExtra("exportlog", false)) exportLogs(saveToDownloads = true)
-        // 详细日志开关：--ez verblog true|false
-        if (intent.hasExtra("verblog")) vm.setVerboseLog(intent.getBooleanExtra("verblog", false))
-        // 帧率叠加开关：--ez fps true|false
-        if (intent.hasExtra("fps")) vm.setShowFps(intent.getBooleanExtra("fps", false))
-        // 性能/诊断分区显隐：--ez diag true|false
-        if (intent.hasExtra("diag")) vm.setDiagVisible(intent.getBooleanExtra("diag", false))
-        // 滚动条分档步长：--ei sbm 300 --ei sbf 600
-        intent.getIntExtra("sbm", -1).takeIf { it > 0 }?.let { vm.setSbMidStep(it) }
-        intent.getIntExtra("sbf", -1).takeIf { it > 0 }?.let { vm.setSbFastStep(it) }
-        if (intent.getBooleanExtra("census", false)) vm.runPropCensus()
-        // 整理诊断：--ez dircensus true（只读打印 ShineMeow 目录树，看 logcat「DIRCENSUS」）
-        if (intent.getBooleanExtra("dircensus", false)) vm.dumpDirCensus()
-        // 自动化入口：--ez openshoot true 触发 R8 特殊拍摄 opcode 探针（结果看 logcat「R8探针」）
-        if (intent.getBooleanExtra("openshoot", false)) vm.runOpenShootProbe()
-        // 属性区间扫描（诊断）：--ei scanFrom 53546 --ei scanTo 53570（十进制属性码）
-        val sf = intent.getIntExtra("scanFrom", -1); val st = intent.getIntExtra("scanTo", -1)
-        if (sf > 0 && st >= sf) vm.runPropScan(sf, st)
-        // 属性写入（诊断）：--ei setProp 53353 --ei setVal 171
-        // ⚠️ 这里必须和 onCreate 一样接一遍：App 已在跑时 `am start` 走的是 onNewIntent，
-        //    onCreate 里那份不会执行（2026-10-20 踩到：还原属性时静默没生效）
-        val sp = intent.getIntExtra("setProp", -1); val sv = intent.getIntExtra("setVal", -1)
-        if (sp > 0 && sv >= 0) vm.runPropWrite(sp, sv.toLong())
-        // 模拟失联（诊断）：--ez dropsession true 验证失联后的自动重连
-        if (intent.getBooleanExtra("dropsession", false)) vm.debugDropSession()
-        // R16 探针：--ez toolboxprobe true（校时 0x952A / 评分 0x9804，结果看 logcat「R16探针」）
-        if (intent.getBooleanExtra("toolboxprobe", false)) vm.runToolboxProbe()
-        // P2 事件探针：--ez eventprobe true（60s 收集全部事件码，看相机推不推属性变更）
-        if (intent.getBooleanExtra("eventprobe", false)) vm.runEventProbe()
-        // R15 视频探针（只读）：--ez videoprobe true（操作码表 + 视频参数 desc + 当前档位）
-        if (intent.getBooleanExtra("videoprobe", false)) vm.runVideoProbe()
-        // R15 录像实测（会写卡一个 3s 短片）：--ez videorec true（仅视频档执行）
-        if (intent.getBooleanExtra("videorec", false)) vm.runVideoRecTest()
-        // R15 只读：--ez videodump true（句柄段直方图，确认 MOV 位段）
-        if (intent.getBooleanExtra("videodump", false)) vm.runVideoDump()
-        // R15 只读：--ez appmode true（0x9435 参数形态矩阵，USB 侧录像前置排查）
-        if (intent.getBooleanExtra("appmode", false)) vm.runAppModeProbe()
-        // R15 写入实测：--ez videowrite true（视频参数逐项试写+还原，结果看「视频写入」）
-        if (intent.getBooleanExtra("videowrite", false)) vm.runVideoWriteProbe()
-        // 演示/诊断：--ez checkupdate true 触发手动检查更新
-        if (intent.getBooleanExtra("checkupdate", false)) UpdateManager.check()
+        setIntent(intent)
+        handleDiagIntent(intent)
         // 插线拉起（singleTask 复用实例）：intent 携带 USB 设备时走与 ATTACHED 广播
         // 相同的连接路径（VM 内 connecting/connected 守卫保证幂等，双触发只连一次）
         vm.handleUsbLaunchIntent(intent)
@@ -559,6 +566,9 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private var perfReceiverRegistered = false
+    private var displayRefreshHz = 60f
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 日志设施要最先起：后面的初始化（USB 扫描、VM 构造）产生的日志都要能落盘
@@ -566,97 +576,8 @@ class MainActivity : ComponentActivity() {
         UpdateManager.init(this)
         UpdateManager.attachActivity(this)
         enableEdgeToEdge()
-        // ===== 诊断：主线程慢消息打点 =====
-        // 每帧卡在哪一句话，只能靠这个：Looper 的 message logging 会给出
-        // "哪个消息（Choreographer#doFrame / Input / Handler 任务）耗时多少"。
-        // 阈值 32ms（两帧 @60Hz），日志 tag = MainSlow，release 包同样生效。
-        // 定位完把这段删掉；开销 = 每条消息一次字符串判断，不影响帧。
-        run {
-            var t0 = 0L
-            var what = ""
-            android.os.Looper.getMainLooper().setMessageLogging { s ->
-                if (s.startsWith(">>>>> Dispatching to ")) {
-                    t0 = System.nanoTime()
-                    what = s.substringAfter("Dispatching to ").take(140)
-                } else if (s.startsWith("<<<<< Finished to ") && t0 != 0L) {
-                    val ms = (System.nanoTime() - t0) / 1_000_000
-                    if (ms >= 32) AppLog.w("MainSlow", "${ms}ms | $what")
-                    t0 = 0L
-                }
-            }
-        }
         glassMainDecor = window.decorView
-        // 自动化入口：adb shell am start ... --ez demo true 直接进演示模式
-        if (intent?.getBooleanExtra("demo", false) == true) vm.setDemoMode(true)
-        // 网格快滑 A/B 诊断开关（见 MainViewModel.dbgNo*）
-        intent?.let { i ->
-            vm.dbgNoScrollbar.value = i.getBooleanExtra("dbg_nosb", false)
-            vm.dbgNoAnimItem.value = i.getBooleanExtra("dbg_noanim", false)
-            vm.dbgNoPill.value = i.getBooleanExtra("dbg_nopill", false)
-            vm.dbgNoChrome.value = i.getBooleanExtra("dbg_nochrome", false)
-            vm.dbgNoImage.value = i.getBooleanExtra("dbg_noimg", false)
-            // 录制开关（见 DbgPerf）：--ez dbgpanel true 显示悬浮开关，
-            // 用户滑动前点开、滑完点停，只统计这段区间
-            if (i.getBooleanExtra("dbgpanel", false)) {
-                DbgPerf.available = true
-                DbgPerf.install()
-            }
-            DbgPerf.autoScroll = i.getBooleanExtra("dbgscroll", false)
-            // 取景叠加诊断：--ez overlays true（内存态开亮度直方图 + 峰值，不写 prefs）
-            if (i.getBooleanExtra("overlays", false)) vm.debugEnableOverlays()
-            // 叠加算路自检：--ez overlayprobe true（合成图跑直方图/峰值，结果看 logcat「叠加自检」）
-            if (i.getBooleanExtra("overlayprobe", false)) vm.runOverlayProbe()
-            // 切视图锚点自检：--ez anchorprobe true（索引↔句柄往返，搜「锚点自检」）
-            if (i.getBooleanExtra("anchorprobe", false)) vm.runAnchorProbe()
-            // 详细日志开关：--ez verblog true|false（V 级明细是否写文件；UI 同名开关）
-            if (i.hasExtra("verblog")) vm.setVerboseLog(i.getBooleanExtra("verblog", false))
-            // 帧率叠加开关：--ez fps true|false（UI 同名开关）
-            if (i.hasExtra("fps")) vm.setShowFps(i.getBooleanExtra("fps", false))
-            // 性能/诊断分区显隐：--ez diag true|false（等价于连点版本号 6 次）
-            if (i.hasExtra("diag")) vm.setDiagVisible(i.getBooleanExtra("diag", false))
-            // 滚动条分档步长：--ei sbm 300 --ei sbf 600（50~1000 步进 50，等价设置页控件）
-            i.getIntExtra("sbm", -1).takeIf { it > 0 }?.let { vm.setSbMidStep(it) }
-            i.getIntExtra("sbf", -1).takeIf { it > 0 }?.let { vm.setSbFastStep(it) }
-            // 演示张数：--ei democount 3000（配合 sbbench 复现大列表场景）
-            i.getIntExtra("democount", -1).takeIf { it > 0 }?.let { vm.setDemoCount(it) }
-            // 日志开销自检：--ez logbench true（后台 5000 + 主线程 1000 条，搜「日志开销」）
-            if (i.getBooleanExtra("logbench", false)) vm.runLogBench()
-            // 日志导出：--ez exportlog true（保存到 下载/ShineMeow日志/，路径见 logcat「LOG」）
-            if (i.getBooleanExtra("exportlog", false)) exportLogs(saveToDownloads = true)
-            // 检查更新诊断：--ez checkupdate true（与设置页手动检查同链路）
-            if (i.getBooleanExtra("checkupdate", false)) UpdateManager.check()
-            // 崩溃捕获自检：--ez crashlog true（故意抛后台未捕获异常，验证 crash 文件与栈；会杀掉进程）
-            if (i.getBooleanExtra("crashlog", false)) {
-                Thread {
-                    throw RuntimeException("AppLog 崩溃自检（--ez crashlog 触发，非真实 bug）")
-                }.apply { name = "crash-selftest"; start() }
-            }
-        }
-        // 自动化入口：--ez census true 触发属性普查（诊断用，结果看 logcat「普查」）
-        if (intent?.getBooleanExtra("census", false) == true) vm.runPropCensus()
-        // 整理诊断：--ez dircensus true（只读打印 ShineMeow 目录树，看 logcat「DIRCENSUS」）
-        if (intent?.getBooleanExtra("dircensus", false) == true) vm.dumpDirCensus()
-        // 自动化入口：--ez openshoot true 触发 R8 特殊拍摄 opcode 探针（0x9447 查 → 0x9445 试参 → 0x9446 收尾）
-        if (intent?.getBooleanExtra("openshoot", false) == true) vm.runOpenShootProbe()
-        // 属性区间扫描（诊断）：--ei scanFrom 53546 --ei scanTo 53570（十进制属性码）
-        run {
-            val sf = intent?.getIntExtra("scanFrom", -1) ?: -1
-            val st = intent?.getIntExtra("scanTo", -1) ?: -1
-            if (sf > 0 && st >= sf) vm.runPropScan(sf, st)
-            // 属性写入（诊断）：--ei setProp 53353 --ei setVal 171
-            val sp = intent?.getIntExtra("setProp", -1) ?: -1
-            val sv = intent?.getIntExtra("setVal", -1) ?: -1
-            if (sp > 0 && sv >= 0) vm.runPropWrite(sp, sv.toLong())
-            // 模拟失联（诊断）：--ez dropsession true 验证失联后的自动重连
-            if (intent?.getBooleanExtra("dropsession", false) == true) vm.debugDropSession()
-            if (intent?.getBooleanExtra("toolboxprobe", false) == true) vm.runToolboxProbe()
-            if (intent?.getBooleanExtra("eventprobe", false) == true) vm.runEventProbe()
-            if (intent?.getBooleanExtra("videoprobe", false) == true) vm.runVideoProbe()
-            if (intent?.getBooleanExtra("videorec", false) == true) vm.runVideoRecTest()
-            if (intent?.getBooleanExtra("videodump", false) == true) vm.runVideoDump()
-            if (intent?.getBooleanExtra("appmode", false) == true) vm.runAppModeProbe()
-            if (intent?.getBooleanExtra("videowrite", false) == true) vm.runVideoWriteProbe()
-        }
+        handleDiagIntent(intent)
         // 冷启动插线拉起：intent 携带 USB 设备时直接走连接路径（与 onNewIntent 同款幂等），
         // 不依赖 VM init 的 800ms 扫描兜底
         vm.handleUsbLaunchIntent(intent)
@@ -668,16 +589,21 @@ class MainActivity : ComponentActivity() {
             UpdateManager.maybeAutoCheck()
         }
         // 请求最高刷新率：HyperOS「智能刷新率」把无帧率声明的应用归入 normal=60Hz 档，
-        // 照片网格滑动会被锁 60fps（实测 framestats：janky≈0 但帧距被 vsync 节拍钉在 ~20ms）。
-        // 显式投票同分辨率的最高刷新模式（120Hz），浏览照片属高频交互，值得这点功耗。
-        display?.mode?.let { cur ->
-            display?.supportedModes
-                ?.filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
-                ?.maxByOrNull { it.refreshRate }
-                ?.takeIf { it.refreshRate > cur.refreshRate }
-                ?.let { best ->
-                    window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
-                }
+        // 显式投票同分辨率的最高刷新模式（120Hz，API 30+）。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.mode?.let { cur ->
+                display?.supportedModes
+                    ?.filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                    ?.maxByOrNull { it.refreshRate }
+                    ?.takeIf { it.refreshRate > cur.refreshRate }
+                    ?.let { best ->
+                        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+                    }
+            }
+            displayRefreshHz = display?.refreshRate ?: 60f
+        } else {
+            @Suppress("DEPRECATION")
+            displayRefreshHz = windowManager.defaultDisplay?.refreshRate ?: 60f
         }
         applyKeepScreenOn(
             getSharedPreferences("cfg", Context.MODE_PRIVATE).getBoolean("set_keep_on", false)
@@ -687,18 +613,19 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
         ) notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        // 帧率采样常驻启动（幂等）：相机连着时没有 adb 通道，只能自己采样。
-        // 传入实际刷新率 —— 这台机跑 120Hz，按 60Hz 预算算掉帧率会永远 ≈0。
-        val hz = if (Build.VERSION.SDK_INT >= 30) (display?.refreshRate ?: 60f) else 60f
-        PerfTrace.attach(hz)
-        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+        val isDebuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        if (isDebuggable) {
             val f = IntentFilter("com.shinemeow.app.PERF")
             // 必须 EXPORTED：adb shell 的 uid 是 2000，NOT_EXPORTED 会把它挡在外面
             // （只放通同 UID / system）。这是 debug 包专属入口，无敏感数据。
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(perfReceiver, f, Context.RECEIVER_EXPORTED)
-            else registerReceiver(perfReceiver, f)
+            ContextCompat.registerReceiver(this, perfReceiver, f, ContextCompat.RECEIVER_EXPORTED)
+            perfReceiverRegistered = true
         }
         setContent {
+            val needPerfTrace = isDebuggable || vm.showFps.value || vm.diagVisible.value
+            LaunchedEffect(needPerfTrace) {
+                if (needPerfTrace) PerfTrace.attach(displayRefreshHz) else PerfTrace.detach()
+            }
             ShineMeowTheme(dark = vm.darkModeOn) {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize()) {
@@ -732,12 +659,25 @@ class MainActivity : ComponentActivity() {
         UpdateManager.onAppResumed(this)
     }
 
+    override fun onPause() {
+        UpdateManager.onAppForegroundChanged(false)
+        super.onPause()
+    }
+
     override fun onDestroy() {
         activeToast?.cancel()
         activeToast = null
+        if (perfReceiverRegistered) {
+            runCatching { unregisterReceiver(perfReceiver) }
+            perfReceiverRegistered = false
+        }
+        DbgPerf.gridState = null
         UpdateManager.detachActivity(this)
         // 仅真正退出时清理；MIUI 销毁重建 Activity 时 VM（和相机会话）继续存活
-        if (isFinishing) vm.shutdown()
+        if (isFinishing) {
+            PerfTrace.detach()
+            vm.shutdown()
+        }
         super.onDestroy()
     }
 
@@ -1050,26 +990,27 @@ class MainActivity : ComponentActivity() {
                     measureGrid(state)
                     // 一行 = 行高 + 实测行距（不能再用 mainAxisItemSpacing，它是 0）
                     val stride = (gridMetrics[0].takeIf { it > 0f }
-                        ?: ((li.viewportEndOffset - li.viewportStartOffset) / 3).toFloat())
-                        + gridMetrics[2]
+                        ?: ((li.viewportEndOffset - li.viewportStartOffset) / 3).toFloat()) +
+                        gridMetrics[2]
                     glideGrid(state, if (goDown) stride else -stride, "stride")
                 }
             }
         }
         // 删除成功气泡的毛玻璃底材：主内容每帧录进离屏层（contentLayer，不带模糊，
-        // 正常显示走它），气泡内再把它平移回绘进 glassLayer 并施加 24dp 模糊 ——
+        // 正常显示走它），气泡内再把它平移回绘进各自独立的离屏层并施加模糊 ——
         // 模糊只作用于气泡区域，不能设在 contentLayer 上（否则整屏跟着糊）。
-        // 网格/全屏预览都在这个 Column 里 → 气泡背后无论是什么都能截到（API31+；
-        // 低版本 renderEffect 不生效，气泡自动退化为纯半透明底）
         val contentLayer = rememberGraphicsLayer()
         glassSource = contentLayer
         // 预览页录制层：预览打开时玻璃面（弹窗等）底材在主内容之上再叠预览层，
         // 透出的才是弹窗正后方的预览内容；关闭时置空，玻璃底材回落到纯主内容
         val previewLayer = rememberGraphicsLayer()
         glassSourcePreview = if (previewing) previewLayer else null
-        val glassLayer = rememberGraphicsLayer()
+        val deleteGlassLayer = rememberGraphicsLayer()
+        val captureGlassLayer = rememberGraphicsLayer()
         if (Build.VERSION.SDK_INT >= 31) {
-            glassLayer.renderEffect = BlurEffect(UiSpec.GLASS_BLUR_SOFT, UiSpec.GLASS_BLUR_SOFT, TileMode.Clamp)
+            val softBlur = BlurEffect(UiSpec.GLASS_BLUR_SOFT, UiSpec.GLASS_BLUR_SOFT, TileMode.Clamp)
+            deleteGlassLayer.renderEffect = softBlur
+            captureGlassLayer.renderEffect = softBlur
         }
         Box(
             Modifier
@@ -1650,9 +1591,10 @@ class MainActivity : ComponentActivity() {
                     // 张数口径不含视频，视频数作为同一枚胶囊的后半段（`共 442 张 · 6 视频`）
                     val photoCount = remember(pairs) { pairs.count { !it.isVideo } }
                     val videoCount = remember(pairs) { pairs.size - photoCount }
-                    val countText = remember(photoCount, videoCount, vm.chunkedLoad.value) {
+                    val fullPhotoCount = vm.fullVisiblePhotoCount()
+                    val countText = remember(photoCount, videoCount, vm.chunkedLoad.value, fullPhotoCount) {
                         vm.totalCountLabel(
-                            photoCount, videoCount, vm.chunkedLoad.value, vm.fullVisiblePhotoCount()
+                            photoCount, videoCount, vm.chunkedLoad.value, fullPhotoCount
                         )
                     }
                     if (!vm.dbgNoPill.value) PinnedDatePill(
@@ -1686,6 +1628,9 @@ class MainActivity : ComponentActivity() {
                         vm.pairSections.map { it.dateKey to it.rows.size }
                     }
                     val sbCollapsed = vm.collapsedDates.value
+                    val sbEnabled = !vm.dbgNoScrollbar.value &&
+                        vm.scrollbarThreshold.value >= 0 &&
+                        sbSections.filter { it.first !in sbCollapsed }.sumOf { it.second } >= vm.scrollbarThreshold.value
                     val sbGeo = rememberGridScrollGeo(mergeGridState, sbSections, sbCollapsed)
                     // 新增条目的淡入白名单（见 rememberRecentKeys）
                     val recentPairKeys = rememberRecentKeys(
@@ -1703,7 +1648,7 @@ class MainActivity : ComponentActivity() {
                             .fillMaxWidth()
                             .weight(1f)
                             .clip(RoundedCornerShape(UiSpec.ROUND_SMALL))
-                            .then(rememberThumbDragModifier(mergeGridState, sbGeo, { sbDragging = it }, !vm.dbgNoScrollbar.value))
+                            .then(rememberThumbDragModifier(mergeGridState, sbGeo, { sbDragging = it }, sbEnabled))
                             .clearAndSetSemantics { }
                     ) {
                     LazyVerticalGrid(
@@ -1800,9 +1745,10 @@ class MainActivity : ComponentActivity() {
                     // 张数口径不含视频，视频数并入同一枚胶囊（`共 442 张 · 6 视频`）
                     val photoCount = remember(visible) { visible.count { !it.isVideo } }
                     val videoCount = remember(visible) { visible.size - photoCount }
-                    val countText = remember(photoCount, videoCount, vm.chunkedLoad.value) {
+                    val fullPhotoCount = vm.fullVisiblePhotoCount()
+                    val countText = remember(photoCount, videoCount, vm.chunkedLoad.value, fullPhotoCount) {
                         vm.totalCountLabel(
-                            photoCount, videoCount, vm.chunkedLoad.value, vm.fullVisiblePhotoCount()
+                            photoCount, videoCount, vm.chunkedLoad.value, fullPhotoCount
                         )
                     }
                     if (!vm.dbgNoPill.value) PinnedDatePill(
@@ -1831,6 +1777,9 @@ class MainActivity : ComponentActivity() {
                         vm.visibleSections.map { it.dateKey to it.rows.size }
                     }
                     val sbCollapsed = vm.collapsedDates.value
+                    val sbEnabled = !vm.dbgNoScrollbar.value &&
+                        vm.scrollbarThreshold.value >= 0 &&
+                        sbSections.filter { it.first !in sbCollapsed }.sumOf { it.second } >= vm.scrollbarThreshold.value
                     val sbGeo = rememberGridScrollGeo(fileGridState, sbSections, sbCollapsed)
                     val recentFileKeys = rememberRecentKeys(
                         remember(vm.visibleSections) {
@@ -1847,7 +1796,7 @@ class MainActivity : ComponentActivity() {
                         .fillMaxWidth()
                         .weight(1f)
                         .clip(RoundedCornerShape(UiSpec.ROUND_SMALL))
-                        .then(rememberThumbDragModifier(fileGridState, sbGeo, { sbDragging = it }, !vm.dbgNoScrollbar.value))
+                        .then(rememberThumbDragModifier(fileGridState, sbGeo, { sbDragging = it }, sbEnabled))
                         .clearAndSetSemantics { }
                 ) {
                     LazyVerticalGrid(
@@ -1969,7 +1918,7 @@ class MainActivity : ComponentActivity() {
                                 it.video != null && !(skip && it.video?.downloaded?.value == true)
                             }
                         } else {
-                            val selRows = photoRows.filter { it.selected.value }
+                            val selRows = vm.selectedRowsSet.value
                             jpgCount = selRows.count { it.type.equals("JPG", true) && !(skip && it.downloaded.value) }
                             nefCount = selRows.count { it.type.equals("NEF", true) && !(skip && it.downloaded.value) }
                             videoCount = selRows.count { it.isVideo && !(skip && it.downloaded.value) }
@@ -2384,7 +2333,11 @@ class MainActivity : ComponentActivity() {
                     },
                     onManualInstall = { UpdateManager.installManually() },
                     onOpenPermission = {
-                        updatePermissionLauncher.launch(ApkInstaller.permissionIntent(this@MainActivity))
+                        runCatching {
+                            updatePermissionLauncher.launch(ApkInstaller.permissionIntent(this@MainActivity))
+                        }.onFailure {
+                            showToast("无法打开安装权限设置：${it.message ?: "请手动前往系统设置开启"}")
+                        }
                     },
                     onClose = { UpdateManager.dismiss() },
                 )
@@ -2414,13 +2367,14 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.matchParentSize()
             ) {
                 Box(Modifier.fillMaxSize()) {
+                    val settingsShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)
                     Surface(
                         Modifier
-                            .then(glassBackdropModifier())
+                            .then(glassBackdropModifier(shape = settingsShape))
                             .align(Alignment.CenterStart)
                             .fillMaxHeight()
                             .fillMaxWidth(0.88f),
-                        shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
+                        shape = settingsShape,
                         // 毛玻璃面板：半透明 surface 让模糊后的主界面透出
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
                         border = BorderStroke(
@@ -2464,13 +2418,14 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.matchParentSize()
             ) {
                 Box(Modifier.fillMaxSize()) {
+                    val dlShape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
                     Surface(
                         Modifier
-                            .then(glassBackdropModifier())
+                            .then(glassBackdropModifier(shape = dlShape))
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight()
                             .fillMaxWidth(0.88f),
-                        shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                        shape = dlShape,
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
                         border = BorderStroke(
                             1.dp,
@@ -2518,17 +2473,18 @@ class MainActivity : ComponentActivity() {
                             .clip(RoundedCornerShape(UiSpec.ROUND_LARGE))
                             .onGloballyPositioned { bubblePos = it.positionInRoot() }
                             .drawBehind {
-                                // 毛玻璃底材：主内容层按气泡位置反向平移录进 glassLayer
-                                //（renderEffect 模糊挂在该层上），再回绘 —— 模糊仅限气泡区域
-                                // record 画布不自动裁剪：clipRect 显式裁到气泡范围防溢出
-                                glassLayer.record {
-                                    clipRect(0f, 0f, size.width, size.height) {
-                                        translate(-bubblePos.x, -bubblePos.y) {
-                                            drawLayer(contentLayer)
+                                if (size.width > 0f && size.height > 0f) {
+                                    // 毛玻璃底材：主内容层 + 预览层（若有）按气泡位置反向平移录进独立 deleteGlassLayer
+                                    deleteGlassLayer.record {
+                                        clipRect(0f, 0f, size.width, size.height) {
+                                            translate(-bubblePos.x, -bubblePos.y) {
+                                                drawLayer(contentLayer)
+                                                glassSourcePreview?.let { drawLayer(it) }
+                                            }
                                         }
                                     }
+                                    drawLayer(deleteGlassLayer)
                                 }
-                                drawLayer(glassLayer)
                             }
                             .background(glassTint)
                             .border(1.dp, glassBorder, RoundedCornerShape(UiSpec.ROUND_LARGE))
@@ -2553,7 +2509,7 @@ class MainActivity : ComponentActivity() {
 
             /* ---------- 遥控拍摄页（任务 6 / 2026-10-19 重排）：全屏取景 + 互斥悬浮面板 ---------- */
             if (showRemote) {
-                RemoteScreen(vm = vm, contentLayer = contentLayer, glassLayer = glassLayer,
+                RemoteScreen(vm = vm, contentLayer = contentLayer, glassLayer = captureGlassLayer,
                     onBack = { vm.closeRemote() })
             }
 
@@ -2585,7 +2541,7 @@ class MainActivity : ComponentActivity() {
             // 拍摄结果气泡（主页锚定）：遥控页打开时由遥控页取景区内的实例负责（不重复显示）
             if (!showRemote) {
                 CaptureBubble(
-                    vm, contentLayer, glassLayer,
+                    vm, contentLayer, captureGlassLayer,
                     Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
@@ -2676,10 +2632,11 @@ class MainActivity : ComponentActivity() {
             val size = hostSize
             if (size == IntSize.Zero) return@Box
             val ballH = ballPx + with(density) { 30.dp.roundToPx() } // 含模式胶囊高度
-            val yMax = size.height - ballPx - edgePx
+            val xMax = (size.width - ballPx - edgePx).coerceAtLeast(edgePx)
+            val yMax = (size.height - ballH - edgePx).coerceAtLeast(edgePx)
             val cur = off ?: IntOffset(
-                if (vm.ballSide == 0) edgePx else size.width - ballPx - edgePx,
-                ((yMax - edgePx) * vm.ballYFrac).toInt().coerceIn(edgePx, yMax)
+                if (vm.ballSide == 0) edgePx else xMax,
+                (edgePx + ((yMax - edgePx) * vm.ballYFrac).roundToInt()).coerceIn(edgePx, yMax)
             )
             val display = if (snapping) {
                 IntOffset(snapX.value.roundToInt(), snapY.value.roundToInt())
@@ -2723,7 +2680,7 @@ class MainActivity : ComponentActivity() {
                         moved = dragDist > with(density) { UiSpec.BALL_SLOP.roundToPx() }
                         dragging = moved
                         val o = off ?: cur
-                        val nx = (o.x + dx).roundToInt().coerceIn(edgePx, size.width - ballPx - edgePx)
+                        val nx = (o.x + dx).roundToInt().coerceIn(edgePx, xMax)
                         val ny = (o.y + dy).roundToInt().coerceIn(edgePx, yMax)
                         off = IntOffset(nx, ny)
                     },
@@ -2732,8 +2689,8 @@ class MainActivity : ComponentActivity() {
                             val o = off
                             if (o != null) {
                                 val side = if (o.x < size.width / 2) 0 else 1
-                                val nx = if (side == 0) edgePx else size.width - ballPx - edgePx
-                                val target = IntOffset(nx, o.y)
+                                val nx = if (side == 0) edgePx else xMax
+                                val target = IntOffset(nx, o.y.coerceIn(edgePx, yMax))
                                 snapJob = scope.launch {
                                     snapping = true
                                     snapX.snapTo(o.x.toFloat())
@@ -2745,7 +2702,10 @@ class MainActivity : ComponentActivity() {
                                     snapping = false
                                     off = target
                                 }
-                                vm.saveBallPos(side, o.y.toFloat() / yMax)
+                                if (yMax > edgePx) {
+                                    val yFrac = ((target.y - edgePx).toFloat() / (yMax - edgePx)).coerceIn(0f, 1f)
+                                    vm.saveBallPos(side, yFrac)
+                                }
                             }
                         }
                         dragging = false; moved = false; dragDist = 0f
@@ -2781,6 +2741,8 @@ class MainActivity : ComponentActivity() {
         onDrag: (Float, Float) -> Unit,
         onDragEnd: () -> Unit
     ) {
+        val currentOnDrag by rememberUpdatedState(onDrag)
+        val currentOnDragEnd by rememberUpdatedState(onDragEnd)
         Box(
             Modifier
                 .size(UiSpec.SHUTTER_BALL)
@@ -2789,11 +2751,11 @@ class MainActivity : ComponentActivity() {
                 .background(UiSpec.accent(vm.darkModeOn))
                 .pointerInput(Unit) {
                     detectDragGestures(
-                        onDragEnd = { onDragEnd() },
-                        onDragCancel = { onDragEnd() }
+                        onDragEnd = { currentOnDragEnd() },
+                        onDragCancel = { currentOnDragEnd() }
                     ) { change, amt ->
                         change.consume()
-                        onDrag(amt.x, amt.y)
+                        currentOnDrag(amt.x, amt.y)
                     }
                 }
                 .combinedClickable(
@@ -2903,7 +2865,9 @@ class MainActivity : ComponentActivity() {
             // 交给播放器取流会被拒，Video 集合的分类权限更稳
             val uri = if (isVideoType(type))
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            else MediaStore.Files.getContentUri("external_primary")
+            else if (Build.VERSION.SDK_INT >= 29)
+                MediaStore.Files.getContentUri("external_primary")
+            else MediaStore.Files.getContentUri("external")
             contentResolver.query(
                 uri,
                 arrayOf(MediaStore.MediaColumns._ID),
@@ -2944,7 +2908,11 @@ class MainActivity : ComponentActivity() {
             )
         } catch (e: Throwable) {
             try {
-                startActivity(Intent(android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startActivity(Intent(android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                } else {
+                    startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))
+                }
             } catch (e2: Throwable) {
                 startActivity(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS))
             }
@@ -3112,11 +3080,13 @@ class MainActivity : ComponentActivity() {
         val view = LocalView.current
         val coords = remember { mutableStateOf<LayoutCoordinates?>(null) }
         val pos = remember { mutableStateOf(Offset.Zero) }
+        val locTmp = remember { IntArray(2) }
         LaunchedEffect(view) {
             while (true) {
                 withFrameNanos { }
                 val c = coords.value ?: continue
-                pos.value = glassPosOnScreen(view, c)
+                if (!c.isAttached) continue
+                pos.value = glassPosOnScreen(view, c, locTmp)
             }
         }
         Modifier
@@ -3127,9 +3097,10 @@ class MainActivity : ComponentActivity() {
             )
             .onGloballyPositioned {
                 coords.value = it
-                pos.value = glassPosOnScreen(view, it)
+                if (it.isAttached) pos.value = glassPosOnScreen(view, it, locTmp)
             }
             .drawBehind {
+                if (size.width <= 0f || size.height <= 0f) return@drawBehind
                 val src = glassSource ?: return@drawBehind
                 val outline = shape?.createOutline(size, layoutDirection, this)
                 // ⚠️ record 必须显式传 Density：无参 record 走 DrawScope companion 扩展，
@@ -3177,18 +3148,23 @@ class MainActivity : ComponentActivity() {
     }
 
     /** 玻璃面节点在屏幕坐标系中的位置（与 contentLayer 录制坐标系对齐） */
-    private fun glassPosOnScreen(view: android.view.View, c: LayoutCoordinates): Offset {
+    private fun glassPosOnScreen(
+        view: android.view.View,
+        c: LayoutCoordinates,
+        locTmp: IntArray = IntArray(2)
+    ): Offset {
+        if (!c.isAttached) return Offset.Zero
         val root = glassRootCoords
-        return if (mainWindowDecor(view) && root != null) {
+        return if (mainWindowDecor(view) && root != null && root.isAttached) {
             try { root.localPositionOf(c, Offset.Zero) } catch (_: Throwable) {
-                // 跨窗口层级兜底（理论上 composed 修正后不会走到）
-                c.positionInRoot()
+                runCatching { c.positionInRoot() }.getOrDefault(Offset.Zero)
             }
         } else {
             // 独立窗口（弹窗/底部弹层）：窗口内相对坐标 + 窗口在屏幕上的位置
-            val loc = IntArray(2)
-            view.rootView.getLocationOnScreen(loc)
-            c.positionInRoot() + Offset(loc[0].toFloat(), loc[1].toFloat())
+            runCatching {
+                view.rootView.getLocationOnScreen(locTmp)
+                c.positionInRoot() + Offset(locTmp[0].toFloat(), locTmp[1].toFloat())
+            }.getOrDefault(Offset.Zero)
         }
     }
 
@@ -3241,18 +3217,45 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridItemScope.gridItemAnim
         fadeOutSpec = tween(UiSpec.GRID_ITEM_FADE_OUT)
     )
 
-/** 追踪"最近新增"的 key（700ms 窗口）。新增的条目在这段时间内播淡入，其余一律不播。 */
+/** 追踪"最近新增"的 key（700ms 窗口）。首屏已有 key 只登记不播淡入；新增条目按各自过期时间移除。 */
 @Composable
 private fun rememberRecentKeys(keys: List<String>): Set<String> {
     val seen = remember { HashSet<String>() }
+    var seeded by remember { mutableStateOf(false) }
+    val expiry = remember { HashMap<String, Long>() }
     var recent by remember { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(keys.size, keys.firstOrNull(), keys.lastOrNull()) {
+    LaunchedEffect(keys) {
+        if (!seeded) {
+            if (keys.isNotEmpty()) {
+                seen.addAll(keys)
+                seeded = true
+            }
+            return@LaunchedEffect
+        }
         val added = keys.filter { it !in seen }
-        if (added.isEmpty()) return@LaunchedEffect
-        seen.addAll(added)
-        recent = recent + added
-        delay(700)
-        recent = recent - added.toSet()
+        if (added.isNotEmpty()) {
+            seen.addAll(added)
+            val exp = android.os.SystemClock.uptimeMillis() + 700L
+            added.forEach { expiry[it] = exp }
+            recent = expiry.keys.toSet()
+        }
+    }
+    LaunchedEffect(recent.isNotEmpty()) {
+        while (expiry.isNotEmpty()) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val nextExp = expiry.values.minOrNull() ?: break
+            delay((nextExp - now).coerceAtLeast(16L))
+            val t = android.os.SystemClock.uptimeMillis()
+            val it = expiry.entries.iterator()
+            var changed = false
+            while (it.hasNext()) {
+                if (it.next().value <= t) {
+                    it.remove()
+                    changed = true
+                }
+            }
+            if (changed) recent = expiry.keys.toSet()
+        }
     }
     return recent
 }

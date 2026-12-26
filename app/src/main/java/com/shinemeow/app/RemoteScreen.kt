@@ -182,7 +182,7 @@ internal fun MainActivity.RemoteScreen(
             ) {
                 // ⚠️ 面板高于槽位时必须限高（R9 参数变多后实测：底部对齐 + 超高 = 顶部
                 // 「相机参数」标题被裁掉，且看不出可滚动）——限高后 SheetPanel 内部滚动。
-                val sheetMaxH = maxHeight - UiSpec.REMOTE_SHEET_VPAD * 2
+                val sheetMaxH = (maxHeight - UiSpec.REMOTE_SHEET_VPAD * 2).coerceAtLeast(0.dp)
                 val sheet = vm.remoteSheet.value
                 var lastSheet by remember { mutableStateOf(RemoteSheet.PARAMS) }
                 if (sheet != RemoteSheet.NONE) lastSheet = sheet
@@ -485,6 +485,7 @@ private fun FrameBox(vm: MainViewModel, bmp: android.graphics.Bitmap) {
             .fillMaxSize()
             .pointerInput(Unit) {
                 detectTapGestures { off ->
+                    if (size.width <= 0 || size.height <= 0) return@detectTapGestures
                     vm.tapFocus(off.x / size.width, off.y / size.height)
                 }
             }
@@ -778,6 +779,9 @@ private fun RemoteBottomRow(vm: MainViewModel) {
             //  · 按住 = 循环发 0x100E/0x9207，速度上限是 PTP 往返（Wi-Fi 约 3~5 张/秒）
             //  · 张数上限 = 机身「连拍最大张数」（0xD069）
             val bursting = vm.burstActive.value
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose { vm.stopBurst() }
+            }
             Box(
                 Modifier
                     .size(UiSpec.REMOTE_SHUTTER)
@@ -791,8 +795,11 @@ private fun RemoteBottomRow(vm: MainViewModel) {
                         detectTapGestures(
                             onPress = {
                                 vm.startBurst()
-                                tryAwaitRelease()
-                                vm.stopBurst()
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    vm.stopBurst()
+                                }
                             }
                         )
                     },
@@ -1354,7 +1361,8 @@ private fun MainActivity.FocusSheet(vm: MainViewModel) {
                 for ((code, label) in row) {
                     RemoteTile(
                         label, on = code == cur, dark = dark,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        enabled = !vm.paramsReadOnly.value
                     ) {
                         val i = choices.indexOfFirst { it.first == code }
                         if (video) vm.setVideoFocusModeIdx(i) else vm.setFocusModeIdx(i)
@@ -1422,23 +1430,23 @@ private fun MainActivity.FocusSheet(vm: MainViewModel) {
                     color = if (dark) Color.White.copy(alpha = 0.4f) else Color.Black.copy(alpha = 0.4f)
                 )
             }
-            if (vm.focusHint.value != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    vm.focusHint.value ?: "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = UiSpec.error(dark)
-                )
-            }
-            if (vm.paramsReadOnly.value) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Wi-Fi 连接下仅支持查看参数，请改用 USB 调节",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = UiSpec.error(dark)
-                )
-            }
             AfCalSection(vm)
+        }
+        if (vm.focusHint.value != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                vm.focusHint.value ?: "",
+                style = MaterialTheme.typography.labelSmall,
+                color = UiSpec.error(dark)
+            )
+        }
+        if (vm.paramsReadOnly.value) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Wi-Fi 连接下仅支持查看参数，请改用 USB 调节",
+                style = MaterialTheme.typography.labelSmall,
+                color = UiSpec.error(dark)
+            )
         }
     }
 }
@@ -1501,10 +1509,6 @@ private fun MfPanel(vm: MainViewModel) {
             style = MaterialTheme.typography.labelSmall,
             color = fgHint
         )
-        vm.focusHint.value?.let {
-            Spacer(Modifier.height(4.dp))
-            Text(it, style = MaterialTheme.typography.labelSmall, color = UiSpec.error(dark))
-        }
     }
 }
 

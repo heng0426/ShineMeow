@@ -19,8 +19,11 @@ import java.util.Locale
  *  - 最慢 6 帧明细
  */
 object DbgPerf {
-    /** 由 `am start --ez dbgpanel true` 打开：显示开关 UI 并安装回调 */
-    @Volatile var available = false
+    /** 由 `am start --ez dbgpanel true` 打开：Compose 可观测状态，触发录制浮标显隐 */
+    private val availableState = mutableStateOf(false)
+    var available: Boolean
+        get() = availableState.value
+        set(v) { availableState.value = v }
 
     /** 自测模式：`--ez dbgscroll true` 时自动滚一段并出报告（本地量，不用手滑） */
     @Volatile var autoScroll = false
@@ -71,24 +74,44 @@ object DbgPerf {
         }
     }
 
-    // ---- 录制缓冲 ----
+    // ---- 录制缓冲（按需分配，Release 常规使用零内存开销） ----
     private const val MAX_FRAMES = 20000
-    private val dts = FloatArray(MAX_FRAMES)
-    private val useds = FloatArray(MAX_FRAMES)
-    private val nCells = IntArray(MAX_FRAMES)
-    private val cellMs = FloatArray(MAX_FRAMES)
-    private val pillMs = FloatArray(MAX_FRAMES)
-    private val sbMs = FloatArray(MAX_FRAMES)
-    private val chunkCnt = IntArray(MAX_FRAMES)
-    private val evs = IntArray(MAX_FRAMES)
-    private val meas = IntArray(MAX_FRAMES)
-    private val measMs = FloatArray(MAX_FRAMES)
-    private val cellMeasMs = FloatArray(MAX_FRAMES)
-    private val vis = IntArray(MAX_FRAMES)
-    private val firstIdx = IntArray(MAX_FRAMES)
-    private val vpH = FloatArray(MAX_FRAMES)
-    private val distinct = IntArray(MAX_FRAMES)
-    private val maxRep = IntArray(MAX_FRAMES)
+    private var dts = FloatArray(0)
+    private var useds = FloatArray(0)
+    private var nCells = IntArray(0)
+    private var cellMs = FloatArray(0)
+    private var pillMs = FloatArray(0)
+    private var sbMs = FloatArray(0)
+    private var chunkCnt = IntArray(0)
+    private var evs = IntArray(0)
+    private var meas = IntArray(0)
+    private var measMs = FloatArray(0)
+    private var cellMeasMs = FloatArray(0)
+    private var vis = IntArray(0)
+    private var firstIdx = IntArray(0)
+    private var vpH = FloatArray(0)
+    private var distinct = IntArray(0)
+    private var maxRep = IntArray(0)
+
+    private fun ensureBuffers() {
+        if (dts.size == MAX_FRAMES) return
+        dts = FloatArray(MAX_FRAMES)
+        useds = FloatArray(MAX_FRAMES)
+        nCells = IntArray(MAX_FRAMES)
+        cellMs = FloatArray(MAX_FRAMES)
+        pillMs = FloatArray(MAX_FRAMES)
+        sbMs = FloatArray(MAX_FRAMES)
+        chunkCnt = IntArray(MAX_FRAMES)
+        evs = IntArray(MAX_FRAMES)
+        meas = IntArray(MAX_FRAMES)
+        measMs = FloatArray(MAX_FRAMES)
+        cellMeasMs = FloatArray(MAX_FRAMES)
+        vis = IntArray(MAX_FRAMES)
+        firstIdx = IntArray(MAX_FRAMES)
+        vpH = FloatArray(MAX_FRAMES)
+        distinct = IntArray(MAX_FRAMES)
+        maxRep = IntArray(MAX_FRAMES)
+    }
 
     private var count = 0
     private var startNs = 0L
@@ -111,6 +134,7 @@ object DbgPerf {
     private var grow = 0
 
     fun install() {
+        ensureBuffers()
         if (installed) return
         installed = true
         val cb = object : Choreographer.FrameCallback {
@@ -177,8 +201,11 @@ object DbgPerf {
     }
 
     fun arm() {
+        ensureBuffers()
         count = 0
         totCellN = 0; totCellMs = 0.0; totPillMs = 0.0; totSbMs = 0.0; totChunkN = 0; totChunkMs = 0.0
+        totEv = 0; totMeas = 0; maxEv = 0; maxMeas = 0; maxVis = 0; maxRepeatSeen = 0; grow = 0
+        keyCount.clear()
         startNs = System.nanoTime()
         prevNs = 0L
         lastLiveNs = 0L

@@ -84,6 +84,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -236,37 +238,38 @@ fun WheelCapsule(
     val lastIndex = items.lastIndex
     val selectedSafe = selected.coerceIn(0, lastIndex)
     val restHeight = collapsedHeight.coerceIn(0.dp, pressedHeight)
-    val itemHeightPx = with(density) { itemHeight.toPx() }
+    val itemHeightPx = with(density) { itemHeight.toPx() }.coerceAtLeast(1f)
 
     var pressed by remember { mutableStateOf(false) }
     // ⚠️ 不要用 remember(selected) 重建 state：selected 变化会换掉 state 对象，
     // 而 pointerInput 闭包仍捕获旧对象 → 手势写旧值（触感在、UI 不动）。
     // 统一交给下面的 LaunchedEffect 做动画归位。
     var position by remember { mutableFloatStateOf(selectedSafe.toFloat()) }
+    var animJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
 
     /* ⚠️ pointerInput 的 lambda 只在 keys 变化时重建，而 snapAndCommit 会捕获创建那一刻的
-     * selected / onSelect。若不用 rememberUpdatedState，就会出现「值没变就不写」用旧值判断：
-     *   A(1) → B(2) 能写；再拖回 A 时 target(1) == 旧 selected(1) → 判定没变 → 跳过写入，
-     *   松手后什么都没发生，而 position 已回到 A，显示与真实值不一致。
-     * 所以闭包里一律读 selectedNow / onSelectNow。
-     *
-     * ⚠️ 不要再加「松手/超时后回弹到真值」的兜底：写值是异步的，松手瞬间 selected 还是旧值，
-     * 任何此刻的回弹都会表现为「先滚回去、写值回来再滚回来」的不跟手。
-     * 写值失败请由调用方递增 resetKey，或用状态轮询纠偏。 */
+     * selected / onSelect / enabled / lastIndex。闭包里一律读最新状态。 */
     val selectedNow = rememberUpdatedState(selectedSafe)
     val onSelectNow = rememberUpdatedState(onSelect)
+    val enabledNow = rememberUpdatedState(enabled)
+    val lastIndexNow = rememberUpdatedState(lastIndex)
 
     // 外部值同步：非拖动中 selected 变化 → position 动画归位
     // resetKey：调用方写值失败时递增，强制归位（失败后真值没变，必须把滚轮拉回去）
     LaunchedEffect(selectedSafe, resetKey, items.size) {
         if (!pressed && position != selectedSafe.toFloat()) {
-            val anim = Animatable(position)
-            anim.animateTo(
-                selectedSafe.toFloat(),
-                tween(WheelCapsuleDefaults.SyncAnimationMillis)
-            ) { position = value }
+            animJob?.cancel()
+            val target = selectedSafe.toFloat()
+            val job = scope.launch {
+                val anim = Animatable(position)
+                anim.animateTo(
+                    target,
+                    tween(WheelCapsuleDefaults.SyncAnimationMillis)
+                ) { position = value }
+            }
+            animJob = job
         }
     }
 
@@ -286,13 +289,20 @@ fun WheelCapsule(
     val container = if (enabled) colors.containerColor
     else colors.containerColor.copy(alpha = colors.containerColor.alpha * 0.5f)
 
-    fun snapAndCommit() {
-        val target = position.roundToInt().coerceIn(0, lastIndex)
-        scope.launch {
+    fun snapAndCommit(commit: Boolean) {
+        val target = if (commit) {
+            position.roundToInt().coerceIn(0, lastIndexNow.value)
+        } else {
+            selectedNow.value.coerceIn(0, lastIndexNow.value)
+        }
+        animJob?.cancel()
+        animJob = scope.launch {
             val anim = Animatable(position)
             anim.animateTo(target.toFloat(), tween(snapAnimationMillis)) { position = value }
-            // 与**最新**值比较：相同才跳过（重复选同一挡不必打扰宿主）
-            if (target != selectedNow.value && enabled) onSelectNow.value(target)
+            // 与**最新**值比较：仅正常松手且值真正变化时回调宿主
+            if (commit && target != selectedNow.value && enabledNow.value) {
+                onSelectNow.value(target)
+            }
         }
     }
 
@@ -322,11 +332,12 @@ fun WheelCapsule(
                     engageTimeoutMillis,
                     snapAnimationMillis
                 ) {
-                    if (!enabled) return@pointerInput
+                    if (!enabled || items.size <= 1) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var engaged = false
                         var handOff = false          // true = 让给父级滚动，绝不写值
+                        var cancelled = false
                         try {
                             // 判定窗口内**累计**位移：130ms 内越过 slop 就判为滚动（让给父级），
                             // 窗口到期仍未越过才算「要调值」。只看单个事件不够——真手指每帧
@@ -347,29 +358,35 @@ fun WheelCapsule(
                             }
                             when (verdict) {
                                 2 -> handOff = true
-                                1 -> {}                        // 抬手结束，什么都不做
-                                else -> { engaged = true; pressed = true }   // null = 超时 → 调值
+                                1 -> {}                        // 抬手结束，直接退出本次手势，不吃下一次按下
+                                else -> {
+                                    animJob?.cancel()
+                                    engaged = true
+                                    pressed = true
+                                }   // null = 超时 → 调值
                             }
-                            if (!handOff) while (true) {
+                            if (engaged) while (true) {
                                 val ev = awaitPointerEvent()
                                 val ch = ev.changes.firstOrNull { it.id == down.id }
                                 if (ch == null || !ch.pressed) break
                                 val delta = ch.positionChange()
-                                if (!engaged) continue
                                 if (delta.y != 0f) {
                                     ch.consume()
                                     val old = position.roundToInt()
                                     // 上滑（delta.y < 0）→ position 增 → 序号变大
                                     position = (position - delta.y / itemHeightPx)
-                                        .coerceIn(0f, lastIndex.toFloat())
+                                        .coerceIn(0f, lastIndexNow.value.toFloat())
                                     if (hapticsEnabled && position.roundToInt() != old) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 }
                             }
+                        } catch (ce: CancellationException) {
+                            cancelled = true
+                            throw ce
                         } finally {
                             pressed = false
-                            if (engaged && !handOff) snapAndCommit()
+                            if (engaged && !handOff) snapAndCommit(commit = !cancelled)
                         }
                     }
                 }
@@ -418,10 +435,11 @@ fun WheelCapsule(
                     val itemText = items[i]
                     val isCenter = rel == 0
                     val baseSize = if (isCenter) centerTextSize else neighborTextSize
+                    val weight = if (isCenter) FontWeight.SemiBold else FontWeight.Normal
                     // 单行自适应：放不下就按 0.5sp 递减（最多到 minTextSize），绝不换行/溢出
-                    val fontSize = remember(itemText, fitWidthPx, baseSize, textStyle, minTextSize) {
+                    val fontSize = remember(itemText, fitWidthPx, baseSize, weight, textStyle, minTextSize) {
                         fitSingleLineFontSize(
-                            measurer, itemText, textStyle, fitWidthPx, baseSize, minTextSize
+                            measurer, itemText, textStyle, fitWidthPx, baseSize, minTextSize, weight
                         )
                     }
                     Text(
@@ -429,7 +447,7 @@ fun WheelCapsule(
                         fontSize = fontSize,
                         maxLines = 1,
                         softWrap = false,
-                        fontWeight = if (isCenter) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = weight,
                         color = if (isCenter) content else content.copy(alpha = content.alpha * 0.55f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier
@@ -459,6 +477,7 @@ private fun fitSingleLineFontSize(
     widthPx: Int,
     maxSize: TextUnit,
     minSize: TextUnit,
+    fontWeight: FontWeight = FontWeight.Normal,
 ): TextUnit {
     if (widthPx <= 0) return maxSize
     var value = maxSize.value
@@ -466,7 +485,7 @@ private fun fitSingleLineFontSize(
     while (value > floor) {
         val width = measurer.measure(
             text = text,
-            style = baseStyle.copy(fontSize = value.sp),
+            style = baseStyle.copy(fontSize = value.sp, fontWeight = fontWeight),
             softWrap = false,
             maxLines = 1
         ).size.width
