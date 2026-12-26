@@ -280,11 +280,19 @@ internal fun MainActivity.PairPager(
         onDelete: (PairRow) -> Unit
     ) {
         val pagerState = rememberPagerState(initialPage = initialIndex) { rows.size }
+        val currentOnClose by rememberUpdatedState(onClose)
+        var closed by remember { mutableStateOf(false) }
+        fun closeOnce(page: Int) {
+            if (!closed) {
+                closed = true
+                currentOnClose(page)
+            }
+        }
         // 删除后列表缩短：当前页越界（删的是最后一张）→ 关闭预览；
         // 未越界时 currentPage 不变，Pager 自然落到下一张（删除后不停留空页）
         LaunchedEffect(rows.size) {
             if (pagerState.currentPage >= rows.size) {
-                onClose(rows.lastIndex.coerceAtLeast(0))
+                closeOnce(rows.lastIndex.coerceAtLeast(0))
             }
         }
         // 网格跟随预览：翻页（或删除收缩使当前页内容更换）时，把当前照片标识报给主界面，
@@ -293,20 +301,23 @@ internal fun MainActivity.PairPager(
         LaunchedEffect(pagerState.currentPage, rows.size) {
             rows.getOrNull(pagerState.currentPage)?.let { onFollow(it.key) }
         }
-        // 高清预览：开关开启时，当前页 ±1 自动预取（合并模式取显示中的那张：JPG 优先）。
-        // 视频排除在外：MP4 无内嵌大图，排进队列只会失败并挂"高清图加载失败"。
-        LaunchedEffect(pagerState.currentPage, vm.hiresOn) {
+        // 高清预览：开关开启时，按「当前页优先，其次下一页、上一页」顺序预取（合并模式取显示中的那张：JPG 优先）。
+        // key 包含当前项标识，删除使当前位置换图时立即触发新图加载。
+        val curPairKey = rows.getOrNull(pagerState.currentPage)?.key
+        LaunchedEffect(pagerState.currentPage, curPairKey, vm.hiresOn) {
             if (vm.hiresOn) {
                 val idx = pagerState.currentPage
-                val targets = (maxOf(0, idx - 1)..minOf(rows.lastIndex, idx + 1)).mapNotNull { pi ->
+                val targets = listOf(idx, idx + 1, idx - 1).mapNotNull { pi ->
                     rows.getOrNull(pi)?.takeIf { !it.isVideo }?.only
                 }
                 vm.requestHires(targets)
             }
         }
-        DisposableEffect(Unit) { onDispose { vm.clearHires() } }
         DisposableEffect(Unit) {
-            onDispose { onClose(pagerState.currentPage) }
+            onDispose {
+                vm.clearHires()
+                closeOnce(pagerState.currentPage)
+            }
         }
         // 沉浸模式：单击图片切换，翻页保持状态
         var immersive by remember { mutableStateOf(false) }
@@ -349,7 +360,7 @@ internal fun MainActivity.PairPager(
                 ) {
                     // 左栏：关闭 + 垃圾桶（左对齐）
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { onClose(pagerState.currentPage) }) {
+                        IconButton(onClick = { closeOnce(pagerState.currentPage) }) {
                             Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White)
                         }
                         // 删除当前项：相机走 0x100B，U 盘走 SAF deleteDocument
@@ -640,11 +651,19 @@ internal fun MainActivity.PreviewPager(
         onDelete: (PhotoRow) -> Unit
     ) {
         val pagerState = rememberPagerState(initialPage = initialIndex) { rows.size }
+        val currentOnClose by rememberUpdatedState(onClose)
+        var closed by remember { mutableStateOf(false) }
+        fun closeOnce(page: Int) {
+            if (!closed) {
+                closed = true
+                currentOnClose(page)
+            }
+        }
         // 删除后列表缩短：当前页越界（删的是最后一张）→ 关闭预览；
         // 未越界时 currentPage 不变，Pager 自然落到下一张（删除后不停留空页）
         LaunchedEffect(rows.size) {
             if (pagerState.currentPage >= rows.size) {
-                onClose(rows.lastIndex.coerceAtLeast(0))
+                closeOnce(rows.lastIndex.coerceAtLeast(0))
             }
         }
         // 网格跟随预览：翻页（或删除收缩使当前页内容更换）时，把当前照片 handle 报给
@@ -653,17 +672,20 @@ internal fun MainActivity.PreviewPager(
         LaunchedEffect(pagerState.currentPage, rows.size) {
             rows.getOrNull(pagerState.currentPage)?.let { onFollow(it.handle) }
         }
-        // 高清预览：开关开启时，当前页 ±1 自动预取
-        LaunchedEffect(pagerState.currentPage, vm.hiresOn) {
+        // 高清预览：开关开启时，按「当前页优先，其次下一页、上一页」顺序预取
+        val curRowHandle = rows.getOrNull(pagerState.currentPage)?.handle
+        LaunchedEffect(pagerState.currentPage, curRowHandle, vm.hiresOn) {
             if (vm.hiresOn) {
                 val idx = pagerState.currentPage
-                val targets = (maxOf(0, idx - 1)..minOf(rows.lastIndex, idx + 1)).mapNotNull { rows.getOrNull(it) }
+                val targets = listOf(idx, idx + 1, idx - 1).mapNotNull { rows.getOrNull(it) }
                 vm.requestHires(targets)
             }
         }
-        DisposableEffect(Unit) { onDispose { vm.clearHires() } }
         DisposableEffect(Unit) {
-            onDispose { onClose(pagerState.currentPage) }
+            onDispose {
+                vm.clearHires()
+                closeOnce(pagerState.currentPage)
+            }
         }
         // 沉浸模式：单击图片切换，翻页保持状态
         var immersive by remember { mutableStateOf(false) }
@@ -705,7 +727,7 @@ internal fun MainActivity.PreviewPager(
                 ) {
                     // 左栏：关闭 + 垃圾桶（左对齐）
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { onClose(pagerState.currentPage) }) {
+                        IconButton(onClick = { closeOnce(pagerState.currentPage) }) {
                             Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White)
                         }
                         // 删除当前项：相机走 0x100B，U 盘走 SAF deleteDocument

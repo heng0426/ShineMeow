@@ -67,7 +67,7 @@ object UpdateStore {
 
     fun loadKnownManifest(context: Context): UpdateManifest? {
         val raw = prefs(context).getString(KEY_KNOWN_MANIFEST, null) ?: return null
-        return runCatching { UpdateManifest.parse(raw) }.getOrNull()
+        return runCatching { UpdateManifest.parse(raw, allowCachedApiAsset = true) }.getOrNull()
     }
 
     @SuppressLint("ApplySharedPref")

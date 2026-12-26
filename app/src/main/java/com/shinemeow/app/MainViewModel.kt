@@ -154,7 +154,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var batchFmtJpgBeforeStorage = true
     private var batchFmtNefBeforeStorage = false
     @Volatile private var storageTreeUri: android.net.Uri? = null
-    private var ptpPath = ""
+    @Volatile private var ptpPath = ""
 
     /** 数据管线专用：相机连着或 U 盘已连接，都可以读字节。
      *  相机专属逻辑一律继续读 connected，U 盘模式恒为 false。 */
@@ -229,6 +229,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         onUsbAttached(dev)
                     } else {
                         connText.value = "未获得 USB 权限，请重新插拔数据线"
+                        connFailMsg.value = "未获得 USB 权限，请重新插拔数据线"
                     }
                 }
             }
@@ -240,8 +241,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
             addAction(ACTION_USB_PERMISSION)
         }
-        // ATTACHED/DETACHED 为系统广播、权限回执发自本 app —— NOT_EXPORTED 即可（13+ 强制）
-        ctx.registerReceiver(usbReceiver, f, Context.RECEIVER_NOT_EXPORTED)
+        androidx.core.content.ContextCompat.registerReceiver(
+            ctx, usbReceiver, f, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     // receiver 字段声明之后才能注册（init 块按源码顺序执行，提前注册会拿到未初始化的 receiver → NPE）
@@ -304,21 +306,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onUsbDetached() {
         usbPermissionPending.value = false   // 拔线即作废待授权的等待（否则会挡住下次请求）
-        // 早退条件只看"本来就没连"：usbSession 可能已空但 connected 仍为 true（会话异常），
-        // 那种情况也必须走清理，否则状态停在"已连接"（2026-10-24 修）
-        if (usbSession == null && !connected) return
-        synchronized(camMutex) { usbSession?.close() }
+        // 仅当当前是 USB 会话（或正在 USB 通道上）才处理：Wi-Fi 连着时拔 Nikon USB 线不能破坏 Wi-Fi 会话
+        if (usbSession == null && connChannel.value != "usb") return
+        val oldSession = usbSession
         usbSession = null
         connected = false
-        downloads.pauseAll()      // 拔线：冻结队列，重新插上后自动续传（2026-10-23）
+        warmedUp = false
+        stopBurst()
+        closeRemote()
+        resetMovieState()
+        setVideoMode(null)
+        stopEventPolling()
+        downloads.pauseAll()      // 拔线：冻结队列，重新插上后自动续传
         connChannel.value = ""
         connPhase.value = "disconnected"
-        // 已取消"拔线自动回退 Wi-Fi"：拔出仅清理状态，连接方式由用户手动选择
         connText.value = "USB 已断开，请选择连接方式"
-        // 断联时 UI 读 connFailMsg：不写就显示空白/上一条旧原因（2026-10-24 修）
         connFailMsg.value = "USB 已断开，插回数据线或改用 Wi-Fi 连接"
+        camStorage.value = null
+        deletePlan.value = null
         clearReconnState()
         pendingChannel.value = null
+        // 避免在 BroadcastReceiver 主线程同步抢 camMutex（传输期间可能阻塞导致 ANR）
+        if (oldSession != null) {
+            Thread {
+                synchronized(camMutex) { runCatching { oldSession.close() } }
+            }.apply { isDaemon = true; name = "usb-detach-close"; start() }
+        }
     }
 
     /** USB 连接核心：成功返回 true（connPhase/connText/listFiles 全部就位）。
@@ -422,9 +435,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *  （实测 60 次跳转 1325→903ms；合并侧本来就只读一次 pairSelection）。
      *  改为在唯一的选中写入口同步维护，表头只读这个 Map（一次状态读取）。 */
     val selectedByDay = mutableStateOf(emptyMap<String, Int>())
-
-    /* 角标的内边距与圆角已定稿 → 见 UiSpec.GRID_BADGE_PAD / GRID_BADGE_ROUND
-     * （2026-10-24 用户定：间距 2.5dp、圆角 6dp；调参期的 badgeGap/badgeRound 状态已删）。 */
+    /** 文件模式已选行集合：供多选栏 O(K) 统计分格式张数，避免 O(N) 扫描 photoRows */
+    val selectedRowsSet = mutableStateOf<Set<PhotoRow>>(emptySet())
 
     private fun bumpDaySelected(dateKey: String, delta: Int) {
         if (dateKey.isEmpty()) return
@@ -440,36 +452,66 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         row.selected.value = on
         selectedCount.value = (selectedCount.value + if (on) 1 else -1).coerceAtLeast(0)
         bumpDaySelected(row.stamp.take(8), if (on) 1 else -1)
+        selectedRowsSet.value = if (on) selectedRowsSet.value + row else selectedRowsSet.value - row
     }
 
     fun toggleRowSelected(row: PhotoRow) = setRowSelected(row, !row.selected.value)
 
-    /** 批量选中/取消（全选、选当天）：逐行走节流入口，计数器自动对齐 */
+    /** 批量选中/取消（全选、选当天）：一次性聚合更新计数与 Map，消除大图库 O(K*D) 复制 */
     fun setSelectedAll(rows: List<PhotoRow>, on: Boolean) {
-        for (r in rows) setRowSelected(r, on)
+        if (rows.isEmpty()) return
+        var countDelta = 0
+        val dayMap = selectedByDay.value.toMutableMap()
+        val selSet = selectedRowsSet.value.toMutableSet()
+        for (r in rows) {
+            if (r.selected.value == on) continue
+            r.selected.value = on
+            val delta = if (on) 1 else -1
+            countDelta += delta
+            val dk = r.stamp.take(8)
+            if (dk.isNotEmpty()) {
+                val nv = (dayMap[dk] ?: 0) + delta
+                if (nv > 0) dayMap[dk] = nv else dayMap.remove(dk)
+            }
+            if (on) selSet.add(r) else selSet.remove(r)
+        }
+        if (countDelta != 0) {
+            selectedCount.value = (selectedCount.value + countDelta).coerceAtLeast(0)
+            selectedByDay.value = dayMap
+            selectedRowsSet.value = selSet
+        }
     }
 
     /* ---------- 照片筛选（会话内有效，不跨启动记忆）---------- */
     val filterFormat = mutableStateOf("全部")          // 全部 / JPG / NEF（单选）
     val filterDl = mutableStateOf("全部")              // 全部 / 未下载 / 已下载（单选，与文件类型同款交互）
     val filterStart = mutableStateOf<String?>(null)   // "YYYYMMDD"，null = 不限
-    val filterEnd = mutableStateOf<String?>(todayKey())  // 默认今天（含）
+    private var filterEndAnchorDay = todayKey()
+    val filterEnd = mutableStateOf<String?>(filterEndAnchorDay)  // 默认跟随今天（含）
 
     private fun todayKey(): String {
         val d = java.time.LocalDate.now()
         return "%04d%02d%02d".format(d.year, d.monthValue, d.dayOfMonth)
     }
 
+    /** 跨午夜有效结束日期（纯读无副作用）：若用户未手动改动默认值，跨 00:00 自动推进至新今日 */
+    private fun effectiveFilterEnd(): String? {
+        val v = filterEnd.value
+        return if (v == filterEndAnchorDay) todayKey() else v
+    }
+
     /** 是否有偏离默认的筛选条件（决定筛选按钮高亮） */
     val filterActive: Boolean
         get() = filterFormat.value != "全部" || filterDl.value != "全部" ||
-            filterStart.value != null || filterEnd.value != todayKey()
+            filterStart.value != null || effectiveFilterEnd() != todayKey()
 
     fun resetFilter() {
+        val today = todayKey()
+        filterEndAnchorDay = today
         filterFormat.value = "全部"
         filterDl.value = "全部"
         filterStart.value = null
-        filterEnd.value = todayKey()
+        filterEnd.value = today
     }
 
     /* ---------- 短/长按反转（网格点选交互）----------
@@ -535,7 +577,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val fmt = filterFormat.value
         val dl = filterDl.value
         val st = filterStart.value
-        val en = filterEnd.value
+        val en = effectiveFilterEnd()
         return photoRows.filter { r ->
             if (fmt != "全部" && !r.type.equals(fmt, true)) return@filter false
             // ⚠️ 只有真的按下载状态筛选时才读 r.downloaded —— 这是**有状态的**（每行一个
@@ -675,6 +717,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         photoRows.forEach { it.selected.value = false }
         selectedCount.value = 0
         selectedByDay.value = emptyMap()
+        selectedRowsSet.value = emptySet()
         pairSelection.value = emptySet()
     }
 
@@ -778,7 +821,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         PerfTrace.tick("filterPairs#重算")
         val dl = filterDl.value
         val st = filterStart.value
-        val en = filterEnd.value
+        val en = effectiveFilterEnd()
         return pairRowsAll.filter { p ->
             if (dl == "未下载" && p.allDownloaded) return@filter false
             if (dl == "已下载" && !p.allDownloaded) return@filter false
@@ -1159,28 +1202,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (t: Throwable) {
             AppLog.w("GPhoto2", "整理：改路径被拒 $name，改用复制", t)
         }
-        // ② 复制 + 删旧
+        // ② 复制 + 删旧（严控输出流非空与 IS_PENDING 解锁成功，失败必删 newUri 且绝不删原图）
+        var newUri: android.net.Uri? = null
         return try {
-            val newUri = ctx.contentResolver.insert(typeCol, ContentValues().apply {
+            newUri = ctx.contentResolver.insert(typeCol, ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeOfName(name))
                 if (android.os.Build.VERSION.SDK_INT >= 29) {
                     put(MediaStore.MediaColumns.RELATIVE_PATH, targetRel)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
             }) ?: return false
-            val ok = ctx.contentResolver.openInputStream(fromUri)?.use { input ->
-                ctx.contentResolver.openOutputStream(newUri)?.use { out ->
+            val targetUri = newUri
+            val copied = ctx.contentResolver.openInputStream(fromUri)?.use { input ->
+                ctx.contentResolver.openOutputStream(targetUri)?.use { out ->
                     input.copyTo(out, 64 * 1024)
-                }
-                true
+                    out.flush()
+                    true
+                } ?: false
             } ?: false
+            val ok = if (copied && android.os.Build.VERSION.SDK_INT >= 29) {
+                ctx.contentResolver.update(
+                    targetUri,
+                    ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                    null, null
+                ) > 0
+            } else copied
             if (ok) {
                 ctx.contentResolver.delete(fromUri, null, null)
             } else {
-                ctx.contentResolver.delete(newUri, null, null)   // 半成品清掉，别留垃圾
+                runCatching { ctx.contentResolver.delete(targetUri, null, null) }
             }
             ok
         } catch (t: Throwable) {
+            newUri?.let { runCatching { ctx.contentResolver.delete(it, null, null) } }
             AppLog.w("GPhoto2", "整理：复制失败 $name", t)
             false
         }
@@ -1489,8 +1544,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             else -> true
         }
 
+    private var configCallbacks: ComponentCallbacks? = null
+
     init {
-        ctx.registerComponentCallbacks(object : ComponentCallbacks {
+        val cb = object : ComponentCallbacks {
             override fun onConfigurationChanged(newConfig: Configuration) {
                 val dark = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                     Configuration.UI_MODE_NIGHT_YES
@@ -1502,7 +1559,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             override fun onLowMemory() {}
-        })
+        }
+        configCallbacks = cb
+        ctx.registerComponentCallbacks(cb)
     }
 
     fun setAppearance(m: Int) {
@@ -1959,13 +2018,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
-            scanResults.clear()
+            val probed = ArrayList<Pair<String, String>>()
             for (ip in candidates.distinct()) {
                 bindProcessForCameraSubnet(ip)   // 受管网段先绑定（native 探测用）；热点网段直连
                 val info = synchronized(camMutex) { GPhoto2Bridge.nativeProbeCameraInfo(ip) } ?: "|"
-                scanResults.add(ip to info)
+                probed.add(ip to info)
             }
-            if (scanResults.isEmpty())
+            runOnMain {
+                scanResults.clear()
+                scanResults.addAll(probed)
+            }
+            if (probed.isEmpty())
                 scanText.value = "未找到相机，请确认相机已开启 Wi-Fi 等待连接"
         } finally {
             scanning.value = false
@@ -2061,26 +2124,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         tryConnectUsbCore(dev, auto = false)
     }
 
+    /** 连接代次：区分每一次 Wi-Fi 连接尝试，防止旧取消看门狗或滞后旧线程覆写新连接状态 */
+    private val connectGen = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var cancelledConnectGen = 0
+
     /** Wi-Fi 卡连接中再点卡片 = 取消：探测/扫描阶段立即生效；进入配对后不可打断 */
     fun cancelWifiConnect() {
         if (connecting && pendingChannel.value == "wifi") {
+            val gen = connectGen.get()
+            cancelledConnectGen = gen
             wifiCancelRequested = true
             connText.value = "正在取消 Wi-Fi 连接…"
-            armCancelWatchdog()
+            armCancelWatchdog(gen)
         }
     }
 
-    /** 取消看门狗（2026-10-20 真机踩到：点了取消，界面一直停在"正在取消 Wi-Fi 连接…"）。
-     *  原因：取消标志只在流程的检查点生效，而 `nativeProbeCameraInfo` / `scanSubnet` 里的
-     *  socket 调用一旦长时间阻塞（相机不回包时会等十几秒），就永远走不到下一个检查点。
-     *  这里给 UI 兜底：3s 还没退出来就强制复位成"已取消"，并放开 connecting
-     *  （否则用户连点都点不动，只能杀进程）。后台流程仍在收尾，成功后自行覆盖状态。 */
-    private fun armCancelWatchdog() {
+    /** 取消看门狗：3s 未退出则复位 UI 状态，但不清零旧代次的取消标记（避免旧线程醒来误判未取消） */
+    private fun armCancelWatchdog(gen: Int) {
         mainHandler.postDelayed(Runnable {
-            if (!connecting || !wifiCancelRequested) return@Runnable
-            AppLog.w("GPhoto2", "取消看门狗：3s 未退出，强制复位连接状态（后台流程仍在收尾）")
+            if (gen != connectGen.get() || !connecting || !wifiCancelRequested) return@Runnable
+            AppLog.w("GPhoto2", "取消看门狗：3s 未退出，强制复位连接状态（后台流程仍在收尾 gen=$gen）")
             connecting = false
-            wifiCancelRequested = false
             pendingChannel.value = null
             connPhase.value = "disconnected"
             connText.value = "已取消 · 点按重连"
@@ -2105,10 +2169,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return tryConnectUsbCore(dev, auto = false)
     }
 
-    /** Wi-Fi 取消检查（①②③ 阶段调用）：命中即收尾退出。
-     *  切换 USB 意图时保持 connecting/pendingChannel，由 USB 接力线程无缝接管。 */
-    private fun wifiCancelled(): Boolean {
-        if (!wifiCancelRequested) return false
+    /** Wi-Fi 取消检查（①②③ 阶段调用）：按连接代次判断，命中即收尾退出。 */
+    private fun wifiCancelled(gen: Int = connectGen.get()): Boolean {
+        val cancelled = wifiCancelRequested || cancelledConnectGen == gen || connectGen.get() != gen
+        if (!cancelled) return false
+        if (connectGen.get() != gen) return true
         if (pendingChannel.value == "usb") {
             connText.value = "已取消 Wi-Fi，USB 连接中…"
         } else {
@@ -2120,38 +2185,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    /** Wi-Fi 连接（IO 线程）：上次 IP → mDNS 发现 → 网段扫描（兜底）→ 命中即连。
-     *  preferScan=true 时跳过上次 IP 直接发现（Wi-Fi 卡内「扫描相机」按钮）。
-     *  探测/发现阶段可被取消（点 Wi-Fi 卡 / 点 USB 卡切换）；进入配对后跑完。
-     *  网络 出接口（实证方案，全程不做进程级绑定）：受管网段 socket 走
-     *  Network.socketFactory，热点网段绑本机源地址——小米 11 实测热点直连路由
-     *  在规则链兜底表里，未标记 socket 天然可达；此前把进程绑到受管 Wi-Fi
-     *  反而给 socket 打上 explicit 标记、错过热点直连规则（黑洞根因）。 */
+    /** Wi-Fi 连接（IO 线程）：上次 IP → mDNS 发现 → 网段扫描（兜底）→ 命中即连。 */
     private fun wifiConnectFlow(preferScan: Boolean): Boolean {
+        val gen = connectGen.incrementAndGet()
+        wifiCancelRequested = false
         connecting = true
         connPhase.value = "connecting"
         pendingChannel.value = "wifi"   // 标记当前尝试通道（双卡进度归位用）
         var ok = false                  // 供 finally 判断"自动重连这次到底连上没有"
         try {
             GPhoto2Bridge.setup(ctx)
-            if (wifiCancelled()) return false
+            if (wifiCancelled(gen)) return false
             if (!preferScan) {
-                // ① 上次相机 IP（热点网段直连；受管网段先绑定再探测）
                 val lastIp = prefs.getString("camera_ip", null)
                 if (lastIp != null) {
                     connText.value = "正在连接上次的相机 $lastIp…"
                     bindProcessForCameraSubnet(lastIp)
                     val info = synchronized(camMutex) { GPhoto2Bridge.nativeProbeCameraInfo(lastIp) }
-                    if (wifiCancelled()) return false
+                    if (wifiCancelled(gen)) return false
                     if (info != null) return finishConnect(lastIp, info).also { ok = it }
                     AppLog.i("GPhoto2", "上次 IP $lastIp 不可达，转为 mDNS/网段发现")
                 }
             }
-            // ② mDNS 服务发现（主路径，秒级，免 /24 扫描）
             connText.value = "正在搜索局域网内的相机…"
             var candidates = mdnsDiscoverCameras()
-            if (wifiCancelled()) return false
-            // ③ 兜底：网段扫描（受管走网络 socketFactory，热点绑本机源地址）
+            if (wifiCancelled(gen)) return false
             val routes = wifiRoutes()
             if (candidates.isEmpty() && routes.isEmpty()) {
                 connText.value = "未检测到可用 Wi-Fi"
@@ -2162,13 +2220,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (candidates.isEmpty()) {
                 for (r in routes) {
-                    if (wifiCancelled()) return false
+                    if (wifiCancelled(gen)) return false
                     connText.value = "正在扫描网络 ${r.prefix}.x…"
-                    candidates = scanSubnet(r, abort = { wifiCancelRequested }) { done, total ->
-                        if (!wifiCancelRequested)                       // 取消后不再覆盖"已取消/USB 连接中"状态文字
+                    candidates = scanSubnet(r, abort = { wifiCancelRequested || cancelledConnectGen == gen || connectGen.get() != gen }) { done, total ->
+                        if (!wifiCancelRequested && connectGen.get() == gen)
                             connText.value = "正在扫描网络 ${r.prefix}.x…（$done/$total）"
                     }
-                    if (wifiCancelled()) return false
+                    if (wifiCancelled(gen)) return false
                     if (candidates.isNotEmpty()) break
                 }
             }
@@ -2179,10 +2237,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 pendingChannel.value = null
                 return false
             }
-            // ④ 相机信息探测（逐台；受管网段先绑定；可取消）
             val named = ArrayList<Pair<String, String>>()
             for (ip in candidates) {
-                if (wifiCancelled()) return false
+                if (wifiCancelled(gen)) return false
                 bindProcessForCameraSubnet(ip)
                 val info = synchronized(camMutex) { GPhoto2Bridge.nativeProbeCameraInfo(ip) } ?: "|"
                 named.add(ip to info)
@@ -2191,37 +2248,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val (ip, info) = named[0]
                 return finishConnect(ip, info).also { ok = it }
             }
-            scanResults.clear()
-            scanResults.addAll(named)
+            runOnMain {
+                scanResults.clear()
+                scanResults.addAll(named)
+            }
             connText.value = "发现 ${named.size} 台相机，请在上方选择"
             connPhase.value = "disconnected"
             setConnFailMsg("发现 ${named.size} 台相机，请在下方选择")
             pendingChannel.value = null
             return false
         } finally {
-            connecting = false
-            val cancelled = wifiCancelRequested
-            wifiCancelRequested = false
-            // 自动重连发起但没连上 → 把下一次退避排上（2026-10-23：旧代码只排一次，
-            // 第一次失败就永远停住）。**只有自动发起的尝试才续排**：手动连接/取消由用户说了算。
-            if (!ok && !connected && autoReconnAttempt) {
-                if (cancelled) {
-                    // 自动重连途中用户点了取消：停止退避，别在后台偷偷接着连
-                    reconnAttempt = 0
-                    clearReconnState()
-                    connPhase.value = "disconnected"
-                    connText.value = "已取消 · 点按重连"
-                    setConnFailMsg("已取消自动重连")
-                    AppLog.i("GPhoto2", "自动重连被用户取消 → 停止退避")
-                } else {
-                    onAutoReconnectAttemptFailed()
-                    // 失败分支各自会置 disconnected；被取消检查点提前 return 的路径没置，
-                    // 留在这里统一兜底（否则卡片一直转圈）。兜底也要补上主行文案，
-                    // 不然卡片会退回通用文案/空白（2026-10-24）
-                    if (connPhase.value == "connecting") {
+            val isCurrent = connectGen.get() == gen
+            val cancelled = wifiCancelRequested || cancelledConnectGen == gen
+            if (isCurrent) {
+                connecting = false
+                wifiCancelRequested = false
+            }
+            if (!ok && !connected && isCurrent) {
+                if (autoReconnAttempt) {
+                    if (cancelled) {
+                        reconnAttempt = 0
+                        clearReconnState()
                         connPhase.value = "disconnected"
-                        if (!autoReconnAttempt && connFailMsg.value.isEmpty())
-                            connFailMsg.value = "连接失败，请重试或改用其他连接方式"
+                        connText.value = "已取消 · 点按重连"
+                        setConnFailMsg("已取消自动重连")
+                        pendingChannel.value = null
+                        AppLog.i("GPhoto2", "自动重连被用户取消 → 停止退避")
+                    } else {
+                        onAutoReconnectAttemptFailed()
+                        if (connPhase.value == "connecting") {
+                            connPhase.value = "disconnected"
+                            pendingChannel.value = null
+                        }
+                    }
+                } else if (connPhase.value == "connecting" && pendingChannel.value != "usb") {
+                    // 手动连接遇未捕获异常兜底复位，防止 UI 永久卡在 connecting
+                    connPhase.value = "disconnected"
+                    pendingChannel.value = null
+                    if (connFailMsg.value.isEmpty()) {
+                        connFailMsg.value = "连接失败，请重试或改用其他连接方式"
                     }
                 }
             }
@@ -2447,10 +2512,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } else GPhoto2Bridge.nativeObjectSizeNative(handle)
     }
 
-    /** 通道分发：偏移读（USB=GetPartialObject；Wi-Fi=native 偏移读） */
+    /** 通道分发：偏移读（USB=GetPartialObject；Wi-Fi=native 64 位偏移读） */
     private fun readOff(handle: Int, off: Long, len: Int): ByteArray? = synchronized(camMutex) {
         usbSession?.partialRead(handle, off, len)
-            ?: GPhoto2Bridge.nativePreviewNative(handle, off.toInt(), len)
+            ?: GPhoto2Bridge.nativePreviewNative(handle, off, len)
     }
 
     /** 视频容器类型：读文件头 32B 看 ftyp brand，不按句柄位段猜。
@@ -2533,22 +2598,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
         syncDownloadedNames()                          // 本地删除过的照片不再标记已下载
         parsed.forEach { it.downloaded.value = it.name in downloadedNames.value }
-        // 原子快照提交（与 appendNewObjects 同理：多步结构写须防并发交错产生重复）
-        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+        clearHiresCache()
+        thumbRowByKey.clear()
+        rowByHandle.clear()
+        parsed.forEach { rowByHandle[it.handle] = it }
+        // 主线程原子替换 photoRows（先去重再重建索引并清选择与受保护计数，杜绝 IO 线程写 SnapshotStateList）
+        runOnMain {
+            clearSelection()
             photoRows.clear()
             photoRows.addAll(parsed)
+            dedupePhotoRows()
+            rebuildRowIndex()
+            protectedCountState.value = 0
+            refreshPairRows()
+            displayLimit.value = if (chunkedLoad.value) chunkSize.value else Int.MAX_VALUE
         }
-        rebuildRowIndex()
-        dedupePhotoRows()
-        refreshPairRows()                 // 枚举线程上预构建配对缓存（滑动主线程零重算）
         startProtectionScan(parsed)       // 后台渐进采集保护状态（网格徽标 + 删除预警）
-        displayLimit.value = if (chunkedLoad.value) chunkSize.value else Int.MAX_VALUE   // 重新枚举 → 分块进度重置
         val autoPreview = prefs.getBoolean("set_auto_preview", true)
         if (autoPreview) {
             startPreviewLoading(parsed)                // 异步逐个取内嵌缩略图
-            return "共 ${photoRows.size} 个文件"
+            return "共 ${parsed.size} 个文件"
         }
-        return "共 ${photoRows.size} 个文件"
+        return "共 ${parsed.size} 个文件"
     }
 
     /* =====================================================================
@@ -2605,12 +2676,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AppLog.w("DL", "拒绝非 U 盘目录 treeId=$pickedRootId")
             return
         }
-        // 进 U 盘流程前先收掉相机会话（若有），之后相机状态一直保持未连接
-        if (usbSession != null || connected) disconnect()
         connecting = true
         storageBusy.value = true
         storageNote.value = "正在读取…"
         Thread {
+            // 进 U 盘流程前先在后台线程收掉相机会话（若有），避免阻塞主线程
+            if (usbSession != null || connected) disconnect()
             val rows = mutableListOf<PhotoRow>()
             var vol = ""
             var err: String? = null
@@ -2681,7 +2752,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 err = t.message ?: "读取失败"
                 AppLog.e("DL", "U 盘枚举异常", t)
             }
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
+            // 排序与已下载核对留在后台枚举线程，避免卡主线程
+            if (err == null && rows.isNotEmpty()) {
+                rows.sortWith(
+                    compareByDescending<PhotoRow> { it.stamp }
+                        .thenByDescending { it.captureSeq() }
+                        .thenBy { if (it.type.equals("NEF", true)) 1 else 0 }
+                )
+                syncDownloadedNames()
+                rows.forEach { it.downloaded.value = it.name in downloadedNames.value }
+            }
+            mainHandler.post {
                 connecting = false
                 storageBusy.value = false
                 if (err != null || rows.isEmpty()) {
@@ -2693,19 +2774,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     storageFileCount.value = 0
                     return@post
                 }
-                rows.sortWith(
-                    compareByDescending<PhotoRow> { it.stamp }
-                        .thenByDescending { it.captureSeq() }
-                        .thenBy { if (it.type.equals("NEF", true)) 1 else 0 }
-                )
-                syncDownloadedNames()
-                rows.forEach { it.downloaded.value = it.name in downloadedNames.value }
-                androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-                    photoRows.clear()
-                    photoRows.addAll(rows)
-                }
+                clearHiresCache()
+                thumbRowByKey.clear()
+                clearSelection()
+                photoRows.clear()
+                photoRows.addAll(rows)
                 dedupePhotoRows()
                 rebuildRowIndex()
+                protectedCountState.value = 0
                 refreshPairRows()
                 displayLimit.value = if (chunkedLoad.value) chunkSize.value else Int.MAX_VALUE
                 storageTreeUri = treeUri
@@ -2762,10 +2838,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         batchFmtNef.value = batchFmtNefBeforeStorage
         previewGen++                 // 打断 U 盘缩略图 loader
         restoreThumbBudget()         // 回到相机流程，内存预算还原成 64MB
-        // 不清下载队列：相机侧若还有冻结任务，重连后仍按原逻辑续传
-        photoRows.clear()
-        rebuildRowIndex()
-        refreshPairRows()
+        clearHiresCache()
+        thumbRowByKey.clear()
+        // 不清下载队列：相机侧若还有冻结任务，重连后仍按原逻辑续传；列表变更必须走主线程
+        runOnMain {
+            clearSelection()
+            photoRows.clear()
+            rebuildRowIndex()
+            protectedCountState.value = 0
+            refreshPairRows()
+        }
         AppLog.i("DL", "退出 U 盘流程，回到相机主页")
     }
 
@@ -3106,15 +3188,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 i++
                 try { Thread.sleep(66) } catch (_: InterruptedException) { break }
             }
-            demoLvRunning = false
-            lvThreadRunning = false
-            mainHandler.post {
-                lvActive.value = false
-                lvFrame.value = null
-                lvLevelDeg.value = null
-                lvHist.value = null
-                lvPeak.value = null
-                lvText.value = ""
+            if (lvGen.get() == gen) {
+                demoLvRunning = false
+                lvThreadRunning = false
+                mainHandler.post {
+                    if (lvGen.get() != gen) return@post
+                    lvActive.value = false
+                    lvFrame.value = null
+                    lvLevelDeg.value = null
+                    lvHist.value = null
+                    lvPeak.value = null
+                    lvFps.value = null
+                    lvText.value = ""
+                }
             }
         }.apply { isDaemon = true; name = "demo-liveview"; start() }
     }
@@ -3167,7 +3253,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cv.drawText("演示取景 $ts  #$i", 24f, h - 32f, android.graphics.Paint().apply {
             color = 0xE6FFFFFF.toInt(); textSize = h * 0.05f; isAntiAlias = true
             fontFeatureSettings = com.shinemeow.app.ui.theme.TNUM
-            setShadowLayer(6f, 0f, 2f, 0x99000000)
+            setShadowLayer(6f, 0f, 2f, 0x99000000.toInt())
         })
     }
 
@@ -3225,6 +3311,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadDemoRows(n: Int) {
         stopDemoDownloads()
         val rows = ArrayList<PhotoRow>(n)
+        var demoProt = 0
         for (i in 0 until n) {
             val ld = java.time.LocalDate.now().minusDays((i % 30).toLong())
             val hh = 8 + (i / 30) % 12
@@ -3236,10 +3323,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 "IMG_${stamp}_$i.${type.lowercase()}", 0x900000 + i, type, stamp, "DSC_${1000 + i}"
             )
             r.preview.value = demoBitmap(i)
-            // 演示保护：每 89 张预置 1 张受保护（共约 10 张）——网格/预览出保护徽标，
-            // 删除预检计入 protectedCount，确认删除时被 0x200D 分支跳过 → 可离线演练
-            // 「已删除 N 张；M 张受保护已跳过」的混合结果框与全成功的静默气泡两条路径
-            if (i % 89 == 7) r.isProtected.value = true
+            if (i % 89 == 7) { r.isProtected.value = true; demoProt++ }
             rows.add(r)
         }
         rows.sortWith(
@@ -3247,9 +3331,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .thenByDescending { it.captureSeq() }
                 .thenBy { if (it.type.equals("NEF", true)) 1 else 0 }
         )
+        clearHiresCache()
+        clearSelection()
         photoRows.clear()
         photoRows.addAll(rows)
         rebuildRowIndex()
+        protectedCountState.value = demoProt
         refreshPairRows()
         displayLimit.value = if (chunkedLoad.value) chunkSize.value else Int.MAX_VALUE
         connected = true
@@ -3267,8 +3354,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun clearDemo() {
         stopDemoDownloads()
         stopDemoLiveView()
+        clearHiresCache()
+        clearSelection()
         photoRows.clear()
         rebuildRowIndex()
+        protectedCountState.value = 0
         refreshPairRows()
         connected = false
         connPhase.value = "disconnected"
@@ -3463,52 +3553,72 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // → 重启后视频全被判成未下载（用户反馈的现象）。
             if (isVideoType(type)) return saveVideoMedia(name, mime, sub, data)
             val rel = "Pictures/ShineMeow" + (sub?.let { "/$it" } ?: "")
+            val dlRel = "Download/ShineMeow" + (sub?.let { "/$it" } ?: "")
             // NEF（raw 图像，Android 10+ 识别为 image media）必须走 Images 集合：
-            // Files 集合只允许 Download/Documents 路径， Pictures 会直接被拒（实测异常见日志）。
+            // Files 集合只允许 Download/Documents 路径，Pictures 会直接被拒。
             if (type.equals("NEF", true) && android.os.Build.VERSION.SDK_INT >= 29) {
-                try {
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
-                    }
-                    val uri = ctx.contentResolver.insert(
-                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
-                    ) ?: return false
-                    ctx.contentResolver.openOutputStream(uri)?.use { it.write(data) }
+                if (writeMediaStoreItem(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, name, mime, rel) { it.write(data) }) {
                     true
-                } catch (t: Throwable) {
-                    // 个别系统对 Images+raw 校验严格 → 回退 Files 集合（只能 Download/）
-                    AppLog.w("GPhoto2", "NEF 写 Pictures 失败，回退 Download", t)
-                    val dlRel = "Download/ShineMeow" + (sub?.let { "/$it" } ?: "")
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, dlRel)
-                    }
-                    val uri = ctx.contentResolver.insert(
-                        MediaStore.Files.getContentUri("external_primary"), values
-                    ) ?: return false
-                    ctx.contentResolver.openOutputStream(uri)?.use { it.write(data) }
-                    true
+                } else {
+                    AppLog.w("GPhoto2", "NEF 写 Pictures 失败，回退 Download")
+                    writeMediaStoreItem(MediaStore.Files.getContentUri("external_primary"), name, mime, dlRel) { it.write(data) }
                 }
             } else {
-                val collection = if (type.equals("NEF", true))
-                    MediaStore.Files.getContentUri("external_primary")
-                else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    if (android.os.Build.VERSION.SDK_INT >= 29) {
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
-                    }
-                }
-                val uri = ctx.contentResolver.insert(collection, values) ?: return false
-                ctx.contentResolver.openOutputStream(uri)?.use { it.write(data) }
-                true
+                val isNef = type.equals("NEF", true)
+                val collection = if (isNef) {
+                    if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.Files.getContentUri("external_primary")
+                    else MediaStore.Files.getContentUri("external")
+                } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val targetRel = if (isNef) dlRel else rel
+                writeMediaStoreItem(collection, name, mime, targetRel) { it.write(data) }
             }
         } catch (t: Throwable) {
             AppLog.e("GPhoto2", "savePhoto 失败: $name", t)
+            false
+        }
+    }
+
+    /** 统一安全写 MediaStore：API 29+ 使用 IS_PENDING=1→0，空流或异常自动删半成品，绝不留 0B 脏条目 */
+    private fun writeMediaStoreItem(
+        collection: android.net.Uri,
+        name: String,
+        mime: String,
+        relativePath: String,
+        writer: (java.io.OutputStream) -> Unit
+    ): Boolean {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+        }
+        val uri = try {
+            ctx.contentResolver.insert(collection, values)
+        } catch (t: Throwable) {
+            AppLog.w("GPhoto2", "MediaStore insert 失败 ($collection, $relativePath): ${t.message}")
+            null
+        } ?: return false
+        return try {
+            val out = ctx.contentResolver.openOutputStream(uri)
+                ?: throw java.io.IOException("openOutputStream 返回 null")
+            out.use { o ->
+                writer(o)
+                o.flush()
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val updated = ctx.contentResolver.update(
+                    uri,
+                    ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                    null, null
+                )
+                if (updated <= 0) throw java.io.IOException("IS_PENDING 解锁失败")
+            }
+            true
+        } catch (t: Throwable) {
+            runCatching { ctx.contentResolver.delete(uri, null, null) }
+            AppLog.w("GPhoto2", "MediaStore 写入失败并已清理 ($name): ${t.message}")
             false
         }
     }
@@ -3528,32 +3638,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** SAF 目录写入：treeUri/<dateSub?>/<name>；dateSub 目录不存在则创建 */
-    /** 视频落盘：**统一进照片目录下的 `Video/`**（2026-10-24 用户要求）。
-     *  路径 = Pictures/ShineMeow[/日期]/Video/，与照片同一棵树 —— 这样"已下载"扫描
-     *  （Pictures/ShineMeow% 前缀）能覆盖到，重启后不会再把已下完的视频判成未下载。
-     *  集合优先级：Video（相册里能直接看到） → Files（个别 ROM 拒绝给 Video 集合用 Pictures 路径）。 */
+    /** 视频落盘：优先 Pictures/ShineMeow[/日期]/Video/，Files 集合兜底走 Download/ShineMeow（Android 10+ Files 拒 Pictures） */
     private fun saveVideoMedia(name: String, mime: String, sub: String?, data: ByteArray): Boolean {
         val rel = "Pictures/ShineMeow" + (sub?.let { "/$it" } ?: "")
-        val collections = listOf(
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+        val dlRel = "Download/ShineMeow" + (sub?.let { "/$it" } ?: "")
+        val filesCol = if (android.os.Build.VERSION.SDK_INT >= 29)
             MediaStore.Files.getContentUri("external_primary")
-        )
-        for (col in collections) {
-            try {
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    if (android.os.Build.VERSION.SDK_INT >= 29) {
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
-                    }
-                }
-                val uri = ctx.contentResolver.insert(col, values) ?: continue
-                ctx.contentResolver.openOutputStream(uri)?.use { it.write(data) }
-                return true
-            } catch (t: Throwable) {
-                AppLog.w("GPhoto2", "视频写入失败（$col），换下一个集合", t)
-            }
+        else MediaStore.Files.getContentUri("external")
+        if (writeMediaStoreItem(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, name, mime, rel) { it.write(data) }) {
+            return true
+        }
+        if (writeMediaStoreItem(filesCol, name, mime, dlRel) { it.write(data) }) {
+            return true
         }
         AppLog.e("GPhoto2", "视频保存失败：$name（$rel）")
         return false
@@ -3565,31 +3661,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         mime: String,
         data: ByteArray,
         subDir: String?
+    ): Boolean = saveToSafChunked(uriStr, name, mime, subDir) { it.write(data) }
+
+    /** SAF 通用流式/分块写入：空流或异常/取消自动 deleteDocument，绝不留 0B/半截坏文件 */
+    private fun saveToSafChunked(
+        uriStr: String,
+        name: String,
+        mime: String,
+        subDir: String?,
+        writer: (java.io.OutputStream) -> Unit
     ): Boolean {
+        var newDoc: android.net.Uri? = null
         return try {
             val treeUri = android.net.Uri.parse(uriStr)
             val rootId = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
             var parentId = rootId
-            // 多级子目录（"2026-10-01/JPG"）逐级找/建
             subDir?.split('/')?.forEach { seg ->
                 if (seg.isNotEmpty()) {
                     parentId = findOrCreateSafDir(treeUri, parentId, seg) ?: return false
                 }
             }
             val parentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
-            val newDoc = android.provider.DocumentsContract.createDocument(
+            newDoc = android.provider.DocumentsContract.createDocument(
                 ctx.contentResolver, parentUri, mime, name
             ) ?: return false
-            ctx.contentResolver.openOutputStream(newDoc)?.use { it.write(data) }
+            val out = ctx.contentResolver.openOutputStream(newDoc)
+                ?: throw java.io.IOException("SAF openOutputStream 返回 null")
+            out.use { o ->
+                writer(o)
+                o.flush()
+            }
             true
         } catch (t: Throwable) {
-            AppLog.e("GPhoto2", "saveToSaf 失败: $name", t)
+            newDoc?.let { runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, it) } }
+            AppLog.e("GPhoto2", "saveToSafChunked 失败（已清理半成品）: $name", t)
             false
         }
     }
 
-    /** saveToSaf 的流式版本（整理大文件用：NEF/视频不吃进内存）。
-     *  onProgress 给 U 盘导入报已拷贝字节；整理文件走默认 null，行为不变。 */
+    /** saveToSaf 的流式版本（整理大文件与 U 盘导入用：NEF/视频不吃进内存） */
     private fun saveToSafStream(
         uriStr: String,
         name: String,
@@ -3597,105 +3707,107 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         input: java.io.InputStream,
         subDir: String?,
         onProgress: ((Long) -> Unit)? = null
-    ): Boolean {
-        return try {
-            val treeUri = android.net.Uri.parse(uriStr)
-            val rootId = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
-            var parentId = rootId
-            subDir?.split('/')?.forEach { seg ->
-                if (seg.isNotEmpty()) {
-                    parentId = findOrCreateSafDir(treeUri, parentId, seg) ?: return false
-                }
-            }
-            val parentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
-            val newDoc = android.provider.DocumentsContract.createDocument(
-                ctx.contentResolver, parentUri, mime, name
-            ) ?: return false
-            val out = ctx.contentResolver.openOutputStream(newDoc) ?: return false
-            out.use { o ->
-                val buf = ByteArray(64 * 1024)
-                var copied = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    o.write(buf, 0, n)
-                    copied += n
-                    onProgress?.invoke(copied)
-                }
-                o.flush()
-            }
-            true
-        } catch (t: Throwable) {
-            AppLog.e("GPhoto2", "saveToSafStream 失败: $name", t)
-            false
+    ): Boolean = saveToSafChunked(uriStr, name, mime, subDir) { o ->
+        val buf = ByteArray(64 * 1024)
+        var copied = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            o.write(buf, 0, n)
+            copied += n
+            onProgress?.invoke(copied)
         }
     }
 
-    /** 下载的流式版本：U 盘/读卡器数据源用（不经 PTP、不整块进内存）。
-     *  落盘路径/分夹规则与 savePhoto 完全一致；onProgress 在 IO 线程回调已写字节，
-     *  失败会删掉 MediaStore 半成品。已下载标记由 runStorageItem 统一登记。 */
+    /** 通用流式/分块落盘（相机 USB/Wi-Fi 分块下载与 U 盘流式导入共用，峰值内存 ≤1MB，彻底根治大视频 OOM） */
+    private fun savePhotoChunked(
+        name: String,
+        type: String,
+        stamp: String,
+        writer: (java.io.OutputStream) -> Unit
+    ): Boolean {
+        val mime = mimeOfName(name)
+        val sub = saveSubDir(type, stampDateSub(stamp))
+        customDirUri.value?.let { uriStr ->
+            return saveToSafChunked(uriStr, name, mime, sub, writer)
+        }
+        val rel = "Pictures/ShineMeow" + (sub?.let { "/$it" } ?: "")
+        val dlRel = "Download/ShineMeow" + (sub?.let { "/$it" } ?: "")
+        val filesCol = if (android.os.Build.VERSION.SDK_INT >= 29)
+            MediaStore.Files.getContentUri("external_primary")
+        else MediaStore.Files.getContentUri("external")
+        val primaryCol = if (isVideoType(type)) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        // 仅在主集合 insert/open 阶段失败时才换集合；writer 内部抛出业务中断（如取消/断联）不可重试第二个集合
+        val targets = listOf(primaryCol to rel, filesCol to dlRel)
+        for ((col, targetRel) in targets) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, targetRel)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            }
+            val uri = try {
+                ctx.contentResolver.insert(col, values)
+            } catch (t: Throwable) {
+                AppLog.w("GPhoto2", "流式落盘目标创建失败 ($col, $targetRel)，尝试兜底: ${t.message}")
+                continue
+            } ?: continue
+            val out = try {
+                ctx.contentResolver.openOutputStream(uri)
+            } catch (t: Throwable) {
+                runCatching { ctx.contentResolver.delete(uri, null, null) }
+                AppLog.w("GPhoto2", "流式落盘打开输出流失败 ($col)，尝试兜底: ${t.message}")
+                continue
+            }
+            if (out == null) {
+                runCatching { ctx.contentResolver.delete(uri, null, null) }
+                continue
+            }
+            return try {
+                out.use { o ->
+                    writer(o)
+                    o.flush()
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    val updated = ctx.contentResolver.update(
+                        uri,
+                        ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                        null, null
+                    )
+                    if (updated <= 0) throw java.io.IOException("IS_PENDING 解锁失败")
+                }
+                true
+            } catch (t: Throwable) {
+                runCatching { ctx.contentResolver.delete(uri, null, null) }
+                if (t.message != "canceled" && t.message != "disconnected") {
+                    AppLog.e("GPhoto2", "流式下载写入失败（已清理半成品）: $name", t)
+                }
+                false
+            }
+        }
+        return false
+    }
+
+    /** 下载的流式版本：U 盘/读卡器数据源用（不经 PTP、不整块进内存）。 */
     private fun savePhotoStream(
         name: String,
         type: String,
         input: java.io.InputStream,
         stamp: String,
         onProgress: (Long) -> Unit
-    ): Boolean {
-        val mime = mimeOfName(name)
-        val sub = saveSubDir(type, stampDateSub(stamp))
-        customDirUri.value?.let { uriStr ->
-            return saveToSafStream(uriStr, name, mime, input, sub, onProgress)
+    ): Boolean = savePhotoChunked(name, type, stamp) { o ->
+        val buf = ByteArray(64 * 1024)
+        var copied = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            o.write(buf, 0, n)
+            copied += n
+            onProgress(copied)
         }
-        val rel = "Pictures/ShineMeow" + (sub?.let { "/$it" } ?: "")
-        val collections = if (isVideoType(type)) {
-            listOf(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                MediaStore.Files.getContentUri("external_primary")
-            )
-        } else {
-            listOf(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                MediaStore.Files.getContentUri("external_primary")
-            )
-        }
-        for (col in collections) {
-            try {
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    if (android.os.Build.VERSION.SDK_INT >= 29) {
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
-                    }
-                }
-                val target = ctx.contentResolver.insert(col, values) ?: continue
-                try {
-                    val out = ctx.contentResolver.openOutputStream(target) ?: run {
-                        ctx.contentResolver.delete(target, null, null)
-                        continue
-                    }
-                    out.use { o ->
-                        val buf = ByteArray(64 * 1024)
-                        var copied = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            o.write(buf, 0, n)
-                            copied += n
-                            onProgress(copied)
-                        }
-                        o.flush()
-                    }
-                    return true
-                } catch (t: Throwable) {
-                    AppLog.e("GPhoto2", "U 盘下载写入失败: $name", t)
-                    try { ctx.contentResolver.delete(target, null, null) } catch (_: Throwable) {}
-                    return false
-                }
-            } catch (t: Throwable) {
-                AppLog.w("GPhoto2", "U 盘下载目标创建失败（$col），换下一个集合", t)
-            }
-        }
-        return false
     }
 
     /** 在 SAF 目录树里找名为 dirName 的子目录，找不到就创建，返回其 documentId */
@@ -3734,9 +3846,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /* ---------- 下载队列（状态与调度在 DownloadManager；传输 IO 在本类，注入回调）---------- */
-    val downloads = DownloadManager(
+    val downloads: DownloadManager = DownloadManager(
         runItem = { item -> runQueueItem(item) },
-        onWorkerExit = { ok, fail -> onQueueWorkerExit(ok, fail) }
+        onWorkerExit = { ok, fail -> onQueueWorkerExit(ok, fail) },
+        onMain = { action -> runOnMain(action) }
     )
     val downloadQueue get() = downloads.queue
     val activeDownloadCount get() = downloads.activeCount
@@ -3773,11 +3886,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val queueAvgBps: Long get() = if (msDone > 0) byteDone * 1000 / msDone else 0L
     }
 
-    private fun scanQueueStats(): QueueStats {
+    private fun scanQueueStats(source: List<QueueItem> = downloadQueue): QueueStats {
         var r = 0; var q = 0; var d = 0; var f = 0; var c = 0
         var run: QueueItem? = null
         var bDone = 0L; var bQueued = 0L; var qUnknown = 0; var bRun = 0L; var ms = 0L
-        for (it in downloadQueue) when (it.status.value) {
+        for (it in source) when (it.status.value) {
             QStatus.RUNNING -> { r++; if (run == null) run = it; bRun += it.total.value }
             QStatus.QUEUED -> {
                 q++
@@ -3791,23 +3904,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return QueueStats(r, q, d, f, c, run, bDone, bQueued, qUnknown, bRun, ms)
     }
 
-    val queueStats: QueueStats by derivedStateOf { scanQueueStats() }
+    val queueStats: QueueStats by derivedStateOf { scanQueueStats(downloadQueue) }
 
     /* ---------- 批次速度 / 剩余时间（总览卡第二排·下载中）---------- */
     val batchSpeedBps = mutableStateOf(0L)   // 滑窗瞬时速度（字节/秒）
     val batchEtaMs = mutableStateOf(0L)      // 按滑窗速度推算的剩余毫秒
-    // 平均速度/总用时不在这里维护 —— 它们是队列口径的纯派生值（QueueStats.queueAvgBps / msDone）
-    private var speedTicker: Thread? = null
+    private val speedTickerLock = Object()
+    @Volatile private var speedTicker: Thread? = null
 
-    /** 500ms 采样线程（常驻）：下载中时以 8s 滑窗算瞬时速度与 ETA，空闲时清零。
-     *  常驻不退出 —— 旧版"批次结束即退出"有竞态：收尾窗口（≤500ms）内再次入队，
-     *  ensureSpeedTicker 误判线程存活而不再启动，速度从此冻结成旧值。 */
-    private fun ensureSpeedTicker() {
+    /** 500ms 采样线程：读取线程安全快照 downloads.snapshot() 杜绝 CME；shutdown() 可安全中断退出。 */
+    private fun ensureSpeedTicker(): Unit = synchronized(speedTickerLock) {
         if (speedTicker?.isAlive == true) return
         speedTicker = Thread {
             val window = ArrayDeque<Pair<Long, Long>>()   // (tMs, 队列累计字节)
-            while (true) {
-                val st = scanQueueStats()
+            while (!Thread.currentThread().isInterrupted) {
+                val st = scanQueueStats(downloads.snapshot())
                 val now = System.currentTimeMillis()
                 val cur = st.runningItem
                 if (cur != null) {
@@ -3823,7 +3934,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         batchEtaMs.value = if (bps > 0 && remain > 0) remain * 1000 / bps else 0L
                     }
                 } else if (!st.hasActive) {
-                    // 条目交接空档（有排队、暂无下载中）保留最后一次速度/ETA，避免闪"…"
+                    window.clear()
                     if (batchSpeedBps.value != 0L) batchSpeedBps.value = 0L
                     if (batchEtaMs.value != 0L) batchEtaMs.value = 0L
                 }
@@ -3832,23 +3943,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }.apply { isDaemon = true; name = "batch-speed"; start() }
     }
 
-    @Volatile private var prefetchInFlight = false
+    private val prefetchRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var prefetchDirty = false
 
-    /** 入队后预取文件大小（0x9421，走 camMutex 串行）：字节权重进度分母的前提。
-     *  查询失败（-1）的条目保持 expectedBytes=0，分母按已知均值估计；
-     *  真实值在该条目开始下载时由 runQueueItem 写入 total 自然替换。 */
+    /** 入队后预取文件大小（0x9421，走 camMutex 串行）：使用 dirty 标记循环补扫，避免并发追加漏预取 */
     private fun prefetchSizes() {
-        if (demoMode.value || prefetchInFlight) return
-        prefetchInFlight = true
+        if (demoMode.value) return
+        prefetchDirty = true
+        if (!prefetchRunning.compareAndSet(false, true)) return
         Thread {
             try {
-                for (it in downloadQueue.toList()) {
-                    if (it.status.value != QStatus.QUEUED) continue
-                    if (it.expectedBytes.value > 0 || it.total.value > 0) continue
-                    val s = sizeOf(it.handle)
-                    if (s > 0) it.expectedBytes.value = s
+                while (prefetchDirty && !Thread.currentThread().isInterrupted) {
+                    prefetchDirty = false
+                    for (it in downloads.snapshot()) {
+                        if (it.status.value != QStatus.QUEUED) continue
+                        if (it.expectedBytes.value > 0 || it.total.value > 0) continue
+                        val s = sizeOf(it.handle)
+                        if (s > 0) it.expectedBytes.value = s
+                    }
                 }
-            } finally { prefetchInFlight = false }
+            } finally {
+                prefetchRunning.set(false)
+                if (prefetchDirty) prefetchSizes()
+            }
         }.apply { isDaemon = true; name = "size-prefetch"; start() }
     }
 
@@ -3879,7 +3996,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("set_notify_done", v).apply()
     }
 
-    private var batchMode = false            // 本次批次是否来自批量下载
+    @Volatile private var batchMode = false            // 本次批次是否来自批量下载
 
     private fun vibrateOnce() {
         val v = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator ?: return
@@ -3963,145 +4080,156 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun runQueueItem(item: QueueItem) = synchronized(camMutex) {
+        if (item.cancelRequested) { item.status.value = QStatus.CANCELED; return }
         if (!hasSource) { item.status.value = abortStatus(item); return }
         item.status.value = QStatus.RUNNING
-        item.cancelRequested = false
         item.resetProgress()
-        ensureSpeedTicker()   // 批次速度/ETA 采样（幂等；全部终态后自退出）
+        ensureSpeedTicker()
         if (demoMode.value) { runDemoItem(item); return }
-        val startMs = System.currentTimeMillis()   // 下载耗时统计（DONE 时写入 elapsedMs）
+        val startMs = System.currentTimeMillis()
         // U 盘 / 读卡器：按 sourceUri 分流，不进 PTP 会话
         val storageUri = rowForHandle(item.handle)?.sourceUri
         if (storageUri != null) {
             runStorageItem(item, storageUri, startMs)
             return
         }
-        // USB 通道：开关开 → 单事务整包（0x1009，进度按 bulk 轮回调）失败回退分段；
-        // 默认 → 偏移读分块（0x101B，1MB 粒度带进度）；分段首块失败回退整对象一次取回
+
+        val total = sizeOf(item.handle)
+        if (total <= 0) { item.status.value = abortStatus(item); return }
+        item.total.value = total
+
+        var lastUi = 0L
+        var lastGot = 0L
+        var lastT = System.currentTimeMillis()
+        fun updateSpeed(nowGot: Long) {
+            val now = System.currentTimeMillis()
+            if (now - lastUi >= 250) {
+                val dt = (now - lastT).coerceAtLeast(1)
+                item.speed.value = humanSize((nowGot - lastGot).coerceAtLeast(0) * 1000 / dt) + "/s"
+                lastUi = now; lastGot = nowGot; lastT = now
+            }
+        }
+
         val usb = usbSession
         if (usb != null) {
-            val total = sizeOf(item.handle)
-            if (total <= 0) { item.status.value = abortStatus(item); return }
-            item.total.value = total
-            val buf = ByteArray(total.toInt())
-            // 实时速度节流器（250ms，与 Wi-Fi 分支同款）：整包回调与分段循环共用
-            var lastUi = 0L
-            var lastGot = 0L
-            var lastT = System.currentTimeMillis()
-            fun updateSpeed(nowGot: Long) {
-                val now = System.currentTimeMillis()
-                if (now - lastUi >= 250) {
-                    val dt = (now - lastT).coerceAtLeast(1)
-                    item.speed.value = humanSize((nowGot - lastGot).coerceAtLeast(0) * 1000 / dt) + "/s"
-                    lastUi = now; lastGot = nowGot; lastT = now
-                }
-            }
-            if (usbWholeTransfer.value) {
+            // USB 整包模式：仅在 <=512MB 时允许整包进内存（超大 4K 视频强制走流式分块防 OOM）
+            if (usbWholeTransfer.value && total <= 512L * 1024 * 1024) {
                 if (item.cancelRequested) { item.status.value = QStatus.CANCELED; return }
                 if (!connected) { item.status.value = abortStatus(item); return }
                 val whole = usb.getObject(item.handle) { n ->
                     val g = minOf(n, total)
-                    // 节流：整包模式每 64KB 回调一次（50MB ≈ 800 次），直写会让下载页整页重组
                     item.publishProgress(g, total)
                     updateSpeed(g)
                 }
+                if (item.cancelRequested) { item.status.value = QStatus.CANCELED; return }
                 if (whole != null) {
-                    System.arraycopy(whole, 0, buf, 0, minOf(whole.size, buf.size))
-                    item.flushProgress(total)      // 终态前补一次 100%，避免停在 97% 直接跳完成
-                    if (savePhoto(item.name, item.type, buf, item.stamp)) {
+                    item.flushProgress(total)
+                    if (savePhoto(item.name, item.type, whole, item.stamp)) {
                         item.elapsedMs = System.currentTimeMillis() - startMs
                         item.status.value = QStatus.DONE
-                        photoRows.firstOrNull { it.handle == item.handle }?.downloaded?.value = true
+                        rowForHandle(item.handle)?.downloaded?.value = true
                         markDownloaded(item.name)
                     } else {
                         item.status.value = QStatus.FAILED
                     }
                     return
                 }
-                item.resetProgress() // 整包失败 → 回退分段路径；节流器基准同步归零
+                item.resetProgress()
                 lastGot = 0; lastT = System.currentTimeMillis(); lastUi = 0
             }
-            var got = 0L
+
+            // USB 默认分块流式落盘（0x101B，峰值内存 ≤1MB；首块即失败且 <=512MB 回退整对象）
             var fallbackWhole = false
-            while (got < total) {
+            var aborted = false
+            val streamedOk = savePhotoChunked(item.name, item.type, item.stamp) { out ->
+                var got = 0L
+                while (got < total) {
+                    if (item.cancelRequested) throw java.io.IOException("canceled")
+                    if (!connected) { aborted = true; throw java.io.IOException("disconnected") }
+                    val want = minOf(0x100000L, total - got).toInt()
+                    val chunk = readOff(item.handle, got, want)
+                    if (chunk == null || chunk.isEmpty()) {
+                        if (got == 0L && total <= 512L * 1024 * 1024) fallbackWhole = true
+                        throw java.io.IOException("usb-chunk-fail")
+                    }
+                    val len = minOf(chunk.size.toLong(), total - got).toInt()
+                    out.write(chunk, 0, len)
+                    got += len
+                    item.publishProgress(got, total)
+                    updateSpeed(got)
+                }
+            }
+            if (item.cancelRequested) { item.status.value = QStatus.CANCELED; return }
+            if (streamedOk) {
+                item.flushProgress(total)
+                item.elapsedMs = System.currentTimeMillis() - startMs
+                item.status.value = QStatus.DONE
+                rowForHandle(item.handle)?.downloaded?.value = true
+                markDownloaded(item.name)
+                return
+            }
+            if (fallbackWhole && connected) {
+                val whole = usb.getObject(item.handle)
                 if (item.cancelRequested) { item.status.value = QStatus.CANCELED; return }
-                if (!connected) { item.status.value = abortStatus(item); return }
-                val want = minOf(0x100000L, total - got).toInt()   // 1MB 粒度（partialRead 内部按 partialLimit 自适应）
+                if (whole == null) { item.status.value = abortStatus(item); return }
+                item.flushProgress(total)
+                if (savePhoto(item.name, item.type, whole, item.stamp)) {
+                    item.elapsedMs = System.currentTimeMillis() - startMs
+                    item.status.value = QStatus.DONE
+                    rowForHandle(item.handle)?.downloaded?.value = true
+                    markDownloaded(item.name)
+                } else {
+                    item.status.value = QStatus.FAILED
+                }
+                return
+            }
+            item.status.value = if (aborted || !connected) abortStatus(item) else abortStatus(item)
+            return
+        }
+
+        // Wi-Fi 通道：0x9431 1MB 分块流式直接落盘（不分配整文件 ByteArray，支持数 GB 4K 视频）
+        var lastNotif = 0L
+        val wifiOk = savePhotoChunked(item.name, item.type, item.stamp) { out ->
+            var got = 0L
+            var retries = 0
+            while (got < total) {
+                if (item.cancelRequested) throw java.io.IOException("canceled")
+                if (!connected) throw java.io.IOException("disconnected")
+                val want = minOf(0x100000L, total - got).toInt()
                 val chunk = readOff(item.handle, got, want)
-                if (chunk == null) { fallbackWhole = true; break }
+                if (chunk == null || chunk.isEmpty()) {
+                    retries++
+                    if (retries >= 3) throw java.io.IOException("wifi-chunk-fail")
+                    try { Thread.sleep(300) } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw java.io.IOException("canceled")
+                    }
+                    continue
+                }
+                retries = 0
                 val len = minOf(chunk.size.toLong(), total - got).toInt()
-                System.arraycopy(chunk, 0, buf, got.toInt(), len)
+                out.write(chunk, 0, len)
                 got += len
                 item.publishProgress(got, total)
                 updateSpeed(got)
+                val now = System.currentTimeMillis()
+                if (now - lastNotif >= 1000) {
+                    CameraKeepAliveService.notifyProgress(
+                        ctx, "${item.name} ${humanSize(got)}/${humanSize(total)}"
+                    )
+                    lastNotif = now
+                }
             }
-            if (fallbackWhole) {
-                val whole = usb.getObject(item.handle)
-                if (whole == null) { item.status.value = QStatus.FAILED; return }
-                System.arraycopy(whole, 0, buf, 0, minOf(whole.size, buf.size))
-            }
+        }
+        if (item.cancelRequested) { item.status.value = QStatus.CANCELED; return }
+        if (wifiOk) {
             item.flushProgress(total)
-            if (savePhoto(item.name, item.type, buf, item.stamp)) {
-                item.elapsedMs = System.currentTimeMillis() - startMs
-                item.status.value = QStatus.DONE
-                photoRows.firstOrNull { it.handle == item.handle }?.downloaded?.value = true
-                markDownloaded(item.name)
-            } else {
-                item.status.value = QStatus.FAILED
-            }
-            return
-        }
-        val total = sizeOf(item.handle)
-        if (total <= 0) { item.status.value = abortStatus(item); return }
-        item.total.value = total
-        val buf = ByteArray(total.toInt())
-        var got = 0L
-        var retries = 0
-        var lastUi = 0L
-        var lastNotif = 0L
-        var lastGot = 0L
-        var lastT = System.currentTimeMillis()
-        while (got < total) {
-            if (item.cancelRequested) { item.status.value = QStatus.CANCELED; return }
-            if (!connected) { item.status.value = QStatus.FAILED; return }
-            // 末块请求长度须精确到文件尾：尼康对 offset+len 超界的 GetPartialObject 直接报错
-            // （gphoto2 native 会自动截断，USB 侧必须自己做）
-            // 1MB 块（原 128KB）：0x9431 单次上限 1MB（C 层校验），高清预览 0.7~0.9MB
-            // 单次成功实证 —— 块越大 PTP-IP 往返越少，下载吞吐显著提升
-            val want = minOf(0x100000L, total - got).toInt()
-            val chunk = readOff(item.handle, got, want)
-            if (chunk == null) {
-                retries++
-                if (retries >= 3) { item.status.value = abortStatus(item); return }
-                Thread.sleep(300)
-                continue
-            }
-            retries = 0
-            val len = minOf(chunk.size.toLong(), total - got).toInt()
-            System.arraycopy(chunk, 0, buf, got.toInt(), len)
-            got += len
-            item.publishProgress(got, total)
-            val now = System.currentTimeMillis()
-            if (now - lastUi >= 250) {
-                val dt = (now - lastT).coerceAtLeast(1)
-                item.speed.value = humanSize((got - lastGot) * 1000 / dt) + "/s"
-                lastUi = now; lastGot = got; lastT = now
-            }
-            if (now - lastNotif >= 1000) {
-                CameraKeepAliveService.notifyProgress(
-                    ctx, "${item.name} ${humanSize(got)}/${humanSize(total)}"
-                )
-                lastNotif = now
-            }
-        }
-        item.flushProgress(total)
-        if (savePhoto(item.name, item.type, buf, item.stamp)) {
             item.elapsedMs = System.currentTimeMillis() - startMs
             item.status.value = QStatus.DONE
-            photoRows.firstOrNull { it.handle == item.handle }?.downloaded?.value = true
+            rowForHandle(item.handle)?.downloaded?.value = true
             markDownloaded(item.name)
         } else {
-            item.status.value = QStatus.FAILED
+            item.status.value = abortStatus(item)
         }
     }
 
@@ -4132,11 +4260,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             photoRows.filter { it.selected.value && !(skip && it.downloaded.value) }
                 .forEach { rows.add(it) }
         }
-        val fresh = rows.filter { r ->
-            downloadQueue.none {
-                it.handle == r.handle && it.status.value in setOf(QStatus.QUEUED, QStatus.RUNNING)
-            }
-        }
+        val activeHandles = downloads.snapshot()
+            .filter { it.status.value == QStatus.QUEUED || it.status.value == QStatus.RUNNING }
+            .mapTo(HashSet()) { it.handle }
+        val fresh = rows.filter { it.handle !in activeHandles }
         if (fresh.isEmpty()) {
             downloadProgress.value =
                 if (rows.isEmpty() && skip) "所选均已下载，已跳过"
@@ -4203,11 +4330,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (top + bot >= h - 16) return src
         if (top == 0 && bot == 0) return src
         val nh = h - top - bot
-        val dst = Bitmap.createBitmap(w, nh, Bitmap.Config.ARGB_8888)
-        val part = IntArray(w * nh)
-        src.getPixels(part, 0, w, 0, top, w, nh)
-        dst.setPixels(part, 0, w, 0, 0, w, nh)
-        return dst
+        // 使用 Bitmap.createBitmap 裁切保留原始 Config（RGB_565），避免强转 ARGB_8888 令缩略图缓存翻倍
+        return Bitmap.createBitmap(src, 0, top, w, nh)
     }
 
     /** 从对象前 128KB 里抠出可解码的完整 JPEG（EXIF/TIFF 内嵌缩略图）。
@@ -4261,9 +4385,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             else bb.getInt(e + 8).toLong() and 0xFFFFFFFFL
         while (queue.isNotEmpty() && visited.size < 8) {
             val base = queue.removeFirst()
-            if (base <= 0 || base + 2 > chunk.size || !visited.add(base)) continue
+            if (base <= 0 || base.toLong() + 2L > chunk.size.toLong() || !visited.add(base)) continue
             val cnt = bb.getShort(base).toInt() and 0xFFFF
-            if (base + 2 + cnt * 12 + 4 > chunk.size) continue
+            if (base.toLong() + 2L + cnt.toLong() * 12L + 4L > chunk.size.toLong()) continue
             for (i in 0 until cnt) {
                 val e = base + 2 + i * 12
                 val tag = bb.getShort(e).toInt() and 0xFFFF
@@ -4275,9 +4399,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     0x014a -> when {                               // SubIFD
                         num == 1 -> queue.add(value(e, typ, 1).toInt())
                         num in 2..8 -> {
-                            val p = if (typ == 3) e + 8 else bb.getInt(e + 8)
-                            if (p > 0 && p + num * 4 <= chunk.size)
-                                for (k in 0 until num) queue.add(bb.getInt(p + k * 4))
+                            if (typ == 3) {
+                                val p = if (num <= 2) e + 8 else bb.getInt(e + 8)
+                                if (p > 0 && p.toLong() + num.toLong() * 2L <= chunk.size.toLong()) {
+                                    for (k in 0 until num) queue.add(bb.getShort(p + k * 2).toInt() and 0xFFFF)
+                                }
+                            } else {
+                                val p = bb.getInt(e + 8)
+                                if (p > 0 && p.toLong() + num.toLong() * 4L <= chunk.size.toLong()) {
+                                    for (k in 0 until num) queue.add(bb.getInt(p + k * 4))
+                                }
+                            }
                         }
                     }
                 }
@@ -4297,9 +4429,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val bb = java.nio.ByteBuffer.wrap(chunk).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         if (bb.getShort(0).toInt() != 0x4949 || bb.getShort(2).toInt() != 42) return null
         val base = bb.getInt(4)
-        if (base <= 0 || base + 2 > chunk.size) return null
+        if (base <= 0 || base.toLong() + 2L > chunk.size.toLong()) return null
         val cnt = bb.getShort(base).toInt() and 0xFFFF
-        if (base + 2 + cnt * 12 > chunk.size) return null
+        if (base.toLong() + 2L + cnt.toLong() * 12L > chunk.size.toLong()) return null
         var w = -1; var h = -1; var compression = -1; var photometric = -1
         var off = -1L; var byteCount = -1L
         for (i in 0 until cnt) {
@@ -4329,7 +4461,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 未压缩 RGB24 字节 → Bitmap */
     private fun rawRgbToBitmap(data: ByteArray, w: Int, h: Int): Bitmap? {
-        if (data.size < w * h * 3) return null
+        if (w <= 0 || h <= 0) return null
+        val needBytes = w.toLong() * h.toLong() * 3L
+        if (needBytes <= 0L || needBytes > data.size.toLong() || w.toLong() * h.toLong() > 16_000_000L) return null
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(w * h)
         var p = 0
@@ -4421,12 +4555,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         thumbCacheBytes = computeThumbCacheBytes()
     }
 
-    /** 清空缩略图缓存（设置页手动入口） */
+    /** 清空缩略图缓存（设置页手动入口：删盘在后台执行，同步清空 thumbRowByKey） */
     fun clearThumbCache() {
-        thumbDir.listFiles()?.forEach { it.delete() }
         thumbNoCache.clear()
+        thumbRowByKey.clear()
         thumbMem.evictAll()
-        refreshThumbCacheSize()
+        thumbFast.clear()
+        Thread {
+            thumbDir.listFiles()?.forEach { it.delete() }
+            refreshThumbCacheSize()
+        }.apply { isDaemon = true; name = "thumb-clear"; start() }
     }
 
     /** 软上限：超过 thumbCacheMb 按最后修改时间从旧到新清理 */
@@ -4487,8 +4625,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val key = thumbKey(row)
         thumbRowByKey[key] = row
         thumbNoCache.remove(key)
-        thumbMem.put(key, bmp)
+        // 先写 thumbFast 再 put 进 LRU：若 put 触发即时逐出，entryRemoved 能干净删掉 thumbFast，不留孤儿 Bitmap
         thumbFast[key] = bmp
+        thumbMem.put(key, bmp)
         PerfTrace.tick("thumb#加载")
         if (row.onScreen || !row.enteredOnce) row.preview.value = bmp
     }
@@ -4513,6 +4652,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *  另加**滚动中不读盘**：与 thumb-loader 同一策略 —— 快速滑动时磁盘解码（decodeFile
      *  是 native CPU 活）会和 UI 抢 CPU/内存带宽，滑停后再补，可见格子仍是 LIFO 优先。 */
     @Volatile private var thumbIoStarted = false
+    @Volatile private var thumbIoThread: Thread? = null
     private val thumbIoLock = Object()
 
     private fun startThumbIoWorker() {
@@ -4521,12 +4661,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (thumbIoStarted) return
             thumbIoStarted = true
         }
-        Thread {
+        thumbIoThread = Thread {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            while (true) {
-                // 相机通道沿用原策略：滚动中挂起读盘，避免解码抢 UI 帧。
-                // U 盘是本地 SAF 小图（192px），解码极快，滚动中照常读回，
-                // 避免 LRU 偶发未命中时出现白格、停下才显示。
+            while (!Thread.currentThread().isInterrupted) {
                 if (gridScrolling && !storageMode.value) {
                     try { Thread.sleep(40) } catch (_: InterruptedException) { break }
                     continue
@@ -4535,7 +4672,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (row == null) {
                     synchronized(thumbIoLock) {
                         if (thumbIoQueue.isEmpty()) {
-                            try { thumbIoLock.wait(500) } catch (_: InterruptedException) { }
+                            try { thumbIoLock.wait(500) } catch (_: InterruptedException) { break }
                         }
                     }
                     continue
@@ -4596,7 +4733,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun saveThumbToCache(key: String, bmp: Bitmap) {
         try {
-            java.io.File(thumbDir, "tmp_${System.currentTimeMillis()}.jpg").let { tmp ->
+            java.io.File(thumbDir, "tmp_${System.nanoTime()}_${Thread.currentThread().id}.jpg").let { tmp ->
                 tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
                 tmp.renameTo(thumbFile(key)) || tmp.delete()
             }
@@ -4733,7 +4870,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 var bmp: Bitmap? = null
                 val usb = usbSession
                 val first = if (usb != null) null else synchronized(camMutex) {
-                    GPhoto2Bridge.nativePreviewNative(row.handle, 0, 2 * CH)
+                    GPhoto2Bridge.nativePreviewNative(row.handle, 0L, 2 * CH)
                 }
                 if (usb != null) {
                     // USB：无偏移读能力 → GetThumb 直接取相机内嵌缩略图
@@ -4764,7 +4901,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 AppLog.i("GPhoto2", "preview: NEF 缩略图在 ${take[0]}+${take[1]}，扩块取")
                                 val aligned = (((take[1] + CH - 1) / CH * CH).toInt()).coerceAtMost(1024 * 1024)
                                 val extra = synchronized(camMutex) {
-                                    GPhoto2Bridge.nativePreviewNative(row.handle, take[0].toInt(), aligned)
+                                    GPhoto2Bridge.nativePreviewNative(row.handle, take[0], aligned)
                                 }
                                 if (extra != null) {
                                     bmp = extractPreviewJpeg(extra) ?: decodeScaled(extra, 0, extra.size)
@@ -4781,7 +4918,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             val data = if (range[0] + range[1] <= first.size)
                                 first.copyOfRange(range[0].toInt(), range[0].toInt() + range[1].toInt())
                             else synchronized(camMutex) {
-                                GPhoto2Bridge.nativePreviewNative(row.handle, range[0].toInt(), aligned)
+                                GPhoto2Bridge.nativePreviewNative(row.handle, range[0], aligned)
                             }
                             if (data != null) bmp = rawRgbToBitmap(data, w, h)?.let { trimBlackBars(it) }
                         }
@@ -4801,7 +4938,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         for (seg in 2..4) {                        // 256K/512K/768K 盲扫
                             if (!hasSource || previewGen != myGen) return@Thread
                             val more = synchronized(camMutex) {
-                                GPhoto2Bridge.nativePreviewNative(row.handle, seg * 2 * CH, 2 * CH)
+                                GPhoto2Bridge.nativePreviewNative(row.handle, seg.toLong() * 2L * CH, 2 * CH)
                             }
                             if (more == null) break
                             bmp = extractPreviewJpeg(more)
@@ -4843,10 +4980,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         override fun sizeOf(key: Int, value: Bitmap) = value.byteCount
         override fun entryRemoved(evicted: Boolean, key: Int?, old: Bitmap?, new: Bitmap?) {
-            if (evicted) hiresTick.value++
+            if (evicted) runOnMain { hiresTick.value++ }
         }
     }
     private val hiresTick = mutableStateOf(0)
+
+    /** 切换数据源/断开连接时彻底清空高清缓存与进度/EXIF 状态 */
+    private fun clearHiresCache() {
+        hiresWanted = emptySet()
+        hiresQueue.clear()
+        hiresQueued.clear()
+        hiresCache.evictAll()
+        runOnMain {
+            hiresProgress.clear()
+            hiresFailed.clear()
+            exifLines.clear()
+            hiresTick.value++
+        }
+    }
 
     /** 加载进度：handle → (-1=结构解析期不定长；0..1=定向读取)。完成/失败即移除 */
     val hiresProgress = mutableStateMapOf<Int, Float>()
@@ -4872,7 +5023,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val hiresQueued: MutableSet<Int> =
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
     private val hiresQueue = java.util.concurrent.LinkedBlockingQueue<HiresTask>()
-    @Volatile private var hiresWorkerUp = false
+    private val hiresWorkerUp = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** 进入/翻动预览页时调用：targets[0] 为当前页，其余为相邻预取。
      *  重设 wanted 窗口 —— 窗口外的任务被跳过/中途丢弃（省流量，不占相机）。 */
@@ -4900,8 +5051,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *  exifLines 不清——退出再进时位图缓存命中不重新解析，保留才能持续显示。 */
     fun clearHires() {
         hiresWanted = emptySet()
-        hiresProgress.clear()
-        hiresFailed.clear()
+        runOnMain {
+            hiresProgress.clear()
+            hiresFailed.clear()
+        }
     }
 
     /** EXIF 参数解析（高清数据源自主文件头）：返回 [F, 快门, ISO, 焦距, (镜头)] 胶囊文本。
@@ -4934,8 +5087,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun ensureHiresWorker() {
-        if (hiresWorkerUp) return
-        hiresWorkerUp = true
+        if (!hiresWorkerUp.compareAndSet(false, true)) return
         Thread {
             try {
                 while (true) {
@@ -4944,7 +5096,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     loadHires(t)
                 }
             } finally {
-                hiresWorkerUp = false
+                hiresWorkerUp.set(false)
                 if (hiresQueue.isNotEmpty()) ensureHiresWorker()   // 退出瞬间来新任务的兜底
             }
         }.apply {
@@ -4958,7 +5110,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val h = task.handle
         try {
             if (!hasSource) throw IllegalStateException("未连接")
-            hiresProgress[h] = -1f
+            runOnMain { hiresProgress[h] = -1f }
             // ---------- U 盘 / 读卡器：SAF 直读整文件，复用现成的 NEF/MPF 解析 ----------
             val storageUri = rowForHandle(h)?.sourceUri
             if (storageUri != null) {
@@ -4974,15 +5126,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val r = nefPreviewRange(
                         probe.copyOf(minOf(probeLen, 0x20000)), mid, full.size.toLong()
                     ) ?: throw IllegalStateException("NEF 无嵌入预览")
+                    if (r[0] < 0L || r[1] <= 0L || r[0] >= full.size.toLong())
+                        throw IllegalStateException("NEF 预览偏移越界")
                     val off = r[0].toInt()
-                    val len = r[1].toInt()
-                    decodeHires(full.copyOfRange(off, (off + len).coerceAtMost(full.size)))
+                    val end = (r[0] + r[1]).coerceAtMost(full.size.toLong()).toInt()
+                    decodeHires(full.copyOfRange(off, end))
                 } ?: throw IllegalStateException("解码失败")
                 if (h !in hiresWanted) throw IllegalStateException("已翻页")
+                val exif = parseExifParts(probe)
                 hiresCache.put(h, bmp)
-                hiresTick.value++
-                hiresFailed.remove(h)
-                parseExifParts(probe)?.let { exifLines[h] = it }
+                runOnMain {
+                    hiresTick.value++
+                    hiresFailed.remove(h)
+                    if (exif != null) exifLines[h] = exif
+                }
                 AppLog.i("DL", "hires(U盘): ${task.kind} $h ✓ (${full.size}B)")
                 return
             }
@@ -5014,18 +5171,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (h !in hiresWanted) throw IllegalStateException("已翻页")
                     val jpeg = readHiresChunks(h, range[0], range[1])
                     val bmp = decodeHires(jpeg) ?: throw IllegalStateException("解码失败")
+                    val exif = parseExifParts(exifSource)
                     hiresCache.put(h, bmp)
-                    hiresTick.value++
-                    hiresFailed.remove(h)
-                    parseExifParts(exifSource)?.let {
-                        exifLines[h] = it
-                        AppLog.i("UsbPtp", "exif: handle=$h ${it.joinToString(" · ")}")
+                    runOnMain {
+                        hiresTick.value++
+                        hiresFailed.remove(h)
+                        if (exif != null) exifLines[h] = exif
                     }
+                    if (exif != null) AppLog.i("UsbPtp", "exif: handle=$h ${exif.joinToString(" · ")}")
                     AppLog.i("UsbPtp", "hires(0x101B偏移读): ${task.kind} $h ✓")
                     return
                 } catch (t: Throwable) {
                     AppLog.w("UsbPtp", "偏移读管线失败，回退整对象: $t")
-                    hiresProgress[h] = -1f
+                    runOnMain { hiresProgress[h] = -1f }
                 }
                 // 回退：整对象下载 + 内存切片（慢但可用）
                 val full = synchronized(camMutex) { usb.getObject(h) }
@@ -5040,14 +5198,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val mid = if (probeLen > 0x20000) probe.copyOfRange(0x20000, probeLen) else ByteArray(0)
                     val r = nefPreviewRange(probe.copyOf(minOf(probeLen, 0x20000)), mid, full.size.toLong())
                         ?: throw IllegalStateException("NEF 无嵌入预览")
-                    val off = r[0].toInt(); val len = r[1].toInt()
-                    decodeHires(full.copyOfRange(off, (off + len).coerceAtMost(full.size)))
+                    if (r[0] < 0L || r[1] <= 0L || r[0] >= full.size.toLong())
+                        throw IllegalStateException("NEF 预览偏移越界")
+                    val off = r[0].toInt()
+                    val end = (r[0] + r[1]).coerceAtMost(full.size.toLong()).toInt()
+                    decodeHires(full.copyOfRange(off, end))
                         ?: throw IllegalStateException("NEF 预览解码失败")
                 }
+                val exif = parseExifParts(exifSource)
                 hiresCache.put(h, bmp)
-                hiresTick.value++
-                hiresFailed.remove(h)
-                parseExifParts(exifSource)?.let { exifLines[h] = it }
+                runOnMain {
+                    hiresTick.value++
+                    hiresFailed.remove(h)
+                    if (exif != null) exifLines[h] = exif
+                }
                 AppLog.i("UsbPtp", "hires(整对象): ${task.kind} $h ✓ (${full.size}B)")
                 return
             }
@@ -5079,21 +5243,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val jpeg = readHiresChunks(h, range[0], range[1])
             val full = trimJpegTail(jpeg)
             val bmp = decodeHires(full) ?: throw IllegalStateException("JPEG 解码失败")
+            val exif = parseExifParts(exifSource)
             hiresCache.put(h, bmp)
-            hiresTick.value++
-            hiresFailed.remove(h)
-            parseExifParts(exifSource)?.let {
-                exifLines[h] = it
-                AppLog.i("GPhoto2", "exif: handle=$h ${it.joinToString(" · ")}")
+            runOnMain {
+                hiresTick.value++
+                hiresFailed.remove(h)
+                if (exif != null) exifLines[h] = exif
             }
+            if (exif != null) AppLog.i("GPhoto2", "exif: handle=$h ${exif.joinToString(" · ")}")
             AppLog.i("GPhoto2", "hires: ${task.kind} handle=$h @${range[0]}+${range[1]} ✓")
         } catch (t: Throwable) {
-            if (h in hiresWanted && connected) {
-                hiresFailed[h] = true
+            if (h in hiresWanted && hasSource) {
+                runOnMain { hiresFailed[h] = true }
                 AppLog.w("GPhoto2", "hires: handle=$h 失败: ${t.message}")
             }
         } finally {
-            hiresProgress.remove(h)
+            runOnMain { hiresProgress.remove(h) }
             hiresQueued.remove(h)
         }
     }
@@ -5113,7 +5278,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (b.isEmpty()) throw IllegalStateException("读块为空 @${off + done}")
             System.arraycopy(b, 0, out, done.toInt(), minOf(n, b.size))
             done += b.size
-            hiresProgress[handle] = done.toFloat() / len
+            val prog = (done.toFloat() / len).coerceIn(0f, 1f)
+            runOnMain { if (handle in hiresWanted) hiresProgress[handle] = prog }
         }
         return out
     }
@@ -5183,26 +5349,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else (head[o].toLong() and 0xFF) or ((head[o + 1].toLong() and 0xFF) shl 8) or
             ((head[o + 2].toLong() and 0xFF) shl 16) or ((head[o + 3].toLong() and 0xFF) shl 24)
         if (t + 8 > head.size) return null
-        val ifd0 = t + u32(t + 4).toInt()
-        if (ifd0 <= 0 || ifd0 + 2 > head.size) return null
+        val ifd0L = t.toLong() + u32(t + 4)
+        if (ifd0L <= 0L || ifd0L + 2L > head.size.toLong()) return null
+        val ifd0 = ifd0L.toInt()
         val cnt = u16(ifd0)
         if (cnt <= 0 || cnt > 512) return null
         var nImages = 0
         var entryPos = -1
         for (k in 0 until cnt) {
-            val e = ifd0 + 2 + k * 12
-            if (e + 12 > head.size) return null
+            val eL = ifd0L + 2L + k.toLong() * 12L
+            if (eL + 12L > head.size.toLong()) return null
+            val e = eL.toInt()
             when (u16(e)) {
-                0xB001 -> nImages = u32(e + 8).toInt()
-                0xB002 -> entryPos = t + u32(e + 8).toInt()
+                0xB001 -> {
+                    val v = u32(e + 8)
+                    nImages = if (v in 1L..16L) v.toInt() else 0
+                }
+                0xB002 -> {
+                    val ep = t.toLong() + u32(e + 8)
+                    entryPos = if (ep in 1L..head.size.toLong()) ep.toInt() else -1
+                }
             }
         }
         if (entryPos <= 0 || nImages <= 0 || nImages > 16) return null
         var bestSize = 0L
         var bestOff = 0L
         for (k in 0 until nImages) {
-            val p = entryPos + k * 16
-            if (p + 16 > head.size) break
+            val pL = entryPos.toLong() + k.toLong() * 16L
+            if (pL + 16L > head.size.toLong()) break
+            val p = pL.toInt()
             // 实测布局（抓包逐字节闭合）：attr 4B | 大小 4B@+4 | 偏移 4B@+8（相对 TIFF 头）| 依赖 4B
             val sz = u32(p + 4)
             val off = u32(p + 8)
@@ -5233,15 +5408,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (bb.getShort(2).toInt() != 42) return null
         var best = LongArray(0)
         var bestLen = Long.MAX_VALUE
-        val visited = HashSet<Int>()
-        val queue = ArrayDeque<Int>()
-        queue.add(bb.getInt(4))
+        val visited = HashSet<Long>()
+        val queue = ArrayDeque<Long>()
+        queue.add(bb.getInt(4).toLong() and 0xFFFFFFFFL)
         var steps = 0
         while (queue.isNotEmpty() && visited.size < 12 && steps++ < 24) {
-            val base = queue.removeFirst()
-            if (base <= 0 || base + 2 > full.size || !visited.add(base)) continue
+            val baseL = queue.removeFirst()
+            if (baseL <= 0L || baseL + 2L > full.size.toLong() || !visited.add(baseL)) continue
+            val base = baseL.toInt()
             val cnt = bb.getShort(base).toInt() and 0xFFFF
-            if (cnt <= 0 || base + 2 + cnt * 12 + 4 > full.size) continue
+            if (cnt <= 0 || baseL + 2L + cnt.toLong() * 12L + 4L > full.size.toLong()) continue
             var jOff = -1L
             var jLen = -1L
             for (k in 0 until cnt) {
@@ -5258,14 +5434,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     0x0201 -> jOff = v
                     0x0202 -> jLen = v
                     0x014a -> when {
-                        num == 1 -> { if (v > 0) queue.add(v.toInt()) }
+                        num == 1 -> { if (v > 0L) queue.add(v) }
                         num in 2..8 -> {
-                            val p = bb.getInt(e + 8)
-                            if (p > 0 && p + num * 4 <= full.size)
+                            val pL = bb.getInt(e + 8).toLong() and 0xFFFFFFFFL
+                            if (pL > 0L && pL + num.toLong() * 4L <= full.size.toLong()) {
+                                val p = pL.toInt()
                                 for (q in 0 until num) {
                                     val sv = bb.getInt(p + q * 4).toLong() and 0xFFFFFFFFL
-                                    if (sv > 0) queue.add(sv.toInt())
+                                    if (sv > 0L) queue.add(sv)
                                 }
+                            }
                         }
                     }
                 }
@@ -5273,8 +5451,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (jOff > 0 && jLen >= 65536 && jLen < bestLen &&
                 (fileSize <= 0 || jOff + jLen <= fileSize)
             ) { best = longArrayOf(jOff, jLen); bestLen = jLen }
-            val nxt = bb.getInt(base + 2 + cnt * 12)
-            if (nxt > 0) queue.add(nxt)
+            val nxt = bb.getInt(base + 2 + cnt * 12).toLong() and 0xFFFFFFFFL
+            if (nxt > 0L) queue.add(nxt)
         }
         return if (best.size == 2) best else null
     }
@@ -5282,48 +5460,65 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 手动断开当前连接（USB 关会话 + Wi-Fi 关传输会话 + 清通道状态），供详情浮层「断开」按钮使用。
      *  断开后保持照片网格（usbSession=null / connected=false），UI 回到双卡/选择条。 */
     fun disconnect() {
+        val oldUsb = usbSession
+        val wasWifi = connected && oldUsb == null && !storageMode.value
         cancelAutoReconnect()       // 用户主动断开：作废排队中的自动重连
-        if (usbSession != null) {
-            synchronized(camMutex) { runCatching { usbSession?.close() } }
-            usbSession = null
-        }
+        stopBurst()
+        downloads.pauseAll()
+        connected = false
+        warmedUp = false
+        usbSession = null
+        ptpPath = ""
+        lvActiveGen.set(0)
+        lvThreadRunning = false
+        lvGen.incrementAndGet()
+        lvThread = null
         stopEventPolling()
         stopKeepAlive()
-        // U 盘模式没有 native 会话，别去 exit（会打挂后续连接流程）
-        if ((connected && !storageMode.value) || usbSession != null) {
+        if (oldUsb != null) {
+            synchronized(camMutex) { runCatching { oldUsb.close() } }
+        }
+        // 仅 Wi-Fi 会话才关闭 native 会话（U 盘 / USB 模式不碰 native）
+        if (wasWifi) {
             synchronized(camMutex) {
                 GPhoto2Bridge.nativeTransferClose()
                 runCatching { GPhoto2Bridge.nativeExit() }
             }
         }
-        // U 盘状态由 exitUsbStorage() 单独管理，相机断开不碰它
-        connected = false
-        connPhase.value = "disconnected"
-        connChannel.value = ""
-        connDetail.value = ""
-        connectedIp.value = ""
-        connText.value = "已断开 · 选择连接方式"
-        // 主动断开也要有主行文案：断联时卡片读的是 connFailMsg，不写会残留上一次的失败原因（或空白不显示）
-        connFailMsg.value = "已断开连接，选择连接方式重新连接"
-        clearReconnState()          // 撤掉可能残留的重连倒计时/“已用尽”副行
-        showConnDetail.value = false
-        pendingChannel.value = null
+        clearHiresCache()
+        runOnMain {
+            clearSelection()
+            // U 盘状态由 exitUsbStorage() 单独管理，相机断开不碰它
+            connPhase.value = "disconnected"
+            connChannel.value = ""
+            connDetail.value = ""
+            connectedIp.value = ""
+            connText.value = "已断开 · 选择连接方式"
+            // 主动断开也要有主行文案：断联时卡片读的是 connFailMsg，不写会残留上一次的失败原因（或空白不显示）
+            connFailMsg.value = "已断开连接，选择连接方式重新连接"
+            clearReconnState()          // 撤掉可能残留的重连倒计时/“已用尽”副行
+            showConnDetail.value = false
+            pendingChannel.value = null
+            camStorage.value = null
+            deletePlan.value = null
+            deleteResult.value = null
+            deleteResultTitle.value = null
+            paramsReadOnly.value = false
+            paramHint.value = null
+            paramsPanelOpen.value = false
+            lvActive.value = false
+            lvFrame.value = null
+            lvFps.value = null
+            lvLevelDeg.value = null
+            lvHist.value = null
+            lvPeak.value = null
+            lvSupported.value = null
+            lvText.value = ""
+            resetMovieState()
+            setVideoMode(null)
+            remoteOpen.value = false
+        }
         AppLog.i("GPhoto2", "手动断开连接")
-        camStorage.value = null
-        deletePlan.value = null
-        deleteResult.value = null
-        deleteResultTitle.value = null
-        paramsReadOnly.value = false
-        paramHint.value = null
-        paramsPanelOpen.value = false
-        lvThreadRunning = false
-        lvActive.value = false
-        lvFrame.value = null
-        lvSupported.value = null
-        lvText.value = ""
-        resetMovieState()
-        setVideoMode(null)
-        remoteOpen.value = false
     }
 
     /* ---------- 机内删除（0x100B DeleteObject）+ 存储容量（0x1005）----------
@@ -5356,7 +5551,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *  id 递增保证「连续删 1 张再删 1 张」也能各自触发气泡（值相同 key 不同）。
      *  第三项用于量词：含视频时显示"个文件"，纯照片显示"张"。 */
     val deleteOkEvent = mutableStateOf<Triple<Int, Int, Boolean>?>(null)
-    private var deleteOkSeq = 0
+    private val deleteOkSeq = java.util.concurrent.atomic.AtomicInteger(0)
     val deleteBusy = mutableStateOf(false)
 
     fun dismissDeleteResult() { deleteResult.value = null; deleteResultTitle.value = null }
@@ -5376,7 +5571,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val shutterBusy = mutableStateOf(false)
     /** 拍摄结果气泡（一次性）：Pair(序列 id, 消息)；UI 消费后置 null */
     val captureEvent = mutableStateOf<Pair<Int, String>?>(null)
-    private var captureSeq = 0
+    private val captureSeq = java.util.concurrent.atomic.AtomicInteger(0)
     fun consumeCapture() { captureEvent.value = null }
 
     /* ---------- 参数面板 ---------- */
@@ -5657,7 +5852,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val eventSyncExec = java.util.concurrent.Executors.newSingleThreadExecutor()
-    @Volatile private var eventSyncRunning = false
+    private val eventSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
     /** 待回读的属性（去重；0x4006 高频重复进来也只留一份） */
     private val pendingProps = java.util.Collections.synchronizedSet(LinkedHashSet<Int>())
     private val PROP_MAX_PER_CYCLE = 4
@@ -5665,47 +5860,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 事件线程取到变更码后调用（后台线程） */
     private fun onPropsChanged(codes: IntArray) {
-        var any = false
-        for (c in codes) if (c in EVENT_PROPS) { pendingProps.add(c); any = true }
-        if (!any) return
-        AppLog.i("GPhoto2", "事件同步: 待回读 " + pendingProps.joinToString(",") { "0x%04x".format(it) })
-        if (eventSyncRunning) return
-        eventSyncRunning = true
-        eventSyncExec.execute {
-            try {
-                while (connected) {
-                    val batch: List<Int> = synchronized(pendingProps) {
-                        val take = pendingProps.take(PROP_MAX_PER_CYCLE)
-                        take.forEach { pendingProps.remove(it) }
-                        take
-                    }
-                    if (batch.isEmpty()) break
-                    for (p in batch) {
-                        if (p == 0xD100 || p == 0x500D) {
-                            // 快门两套编码统一走解码链（含 0xD100→0x500D 回退）
-                            val sec = try {
-                                synchronized(camMutex) { readShutterSec()?.first }
-                            } catch (_: Throwable) { null }
-                            if (sec != null) mainHandler.post { paramShutter.value = sec }
-                            continue
+        val matched = ArrayList<Int>(codes.size)
+        for (c in codes) if (c in EVENT_PROPS) { pendingProps.add(c); matched.add(c) }
+        if (matched.isEmpty()) return
+        AppLog.i("GPhoto2", "事件同步: 待回读 " + matched.joinToString(",") { "0x%04x".format(it) })
+        scheduleEventSync()
+    }
+
+    private fun scheduleEventSync() {
+        if (!eventSyncRunning.compareAndSet(false, true)) return
+        val scheduled = runCatching {
+            eventSyncExec.execute {
+                try {
+                    while (connected) {
+                        val batch: List<Int> = synchronized(pendingProps) {
+                            val take = pendingProps.take(PROP_MAX_PER_CYCLE)
+                            take.forEach { pendingProps.remove(it) }
+                            take
                         }
-                        val d = try {
-                            synchronized(camMutex) { readPropRaw(p) }
-                        } catch (_: Throwable) { null }
-                        if (d != null) mainHandler.post { applyPropValue(p, d) }
+                        if (batch.isEmpty()) break
+                        for (p in batch) {
+                            if (p == 0xD100 || p == 0x500D) {
+                                // 快门两套编码统一走解码链（含 0xD100→0x500D 回退）
+                                val sec = try {
+                                    synchronized(camMutex) { readShutterSec()?.first }
+                                } catch (_: Throwable) { null }
+                                if (sec != null) mainHandler.post { paramShutter.value = sec }
+                                continue
+                            }
+                            val d = try {
+                                synchronized(camMutex) { readPropRaw(p) }
+                            } catch (_: Throwable) { null }
+                            if (d != null) mainHandler.post { applyPropValue(p, d) }
+                        }
+                        try { Thread.sleep(PROP_CYCLE_GAP_MS) } catch (_: InterruptedException) { break }
                     }
-                    try { Thread.sleep(PROP_CYCLE_GAP_MS) } catch (_: InterruptedException) { break }
+                } catch (_: Throwable) {
+                } finally {
+                    eventSyncRunning.set(false)
+                    if (connected && pendingProps.isNotEmpty()) scheduleEventSync()
                 }
-            } catch (_: Throwable) {
-            } finally { eventSyncRunning = false }
-        }
+            }
+        }.isSuccess
+        if (!scheduled) eventSyncRunning.set(false)
     }
 
     /** 单属性值 → 对应 UI 状态（只在主线程调用，不做 IO） */
     private fun applyPropValue(prop: Int, d: ByteArray) {
         // R15：视频参数（与拍照参数完全独立的一套状态）
         VIDEO_SPECS.firstOrNull { it.prop == prop }?.let { s ->
-            val dt = descCache[prop]?.dt ?: s.dt
+            val dt = videoDt(prop, s.dt)
             if (d.size >= dtSize(dt)) videoState[prop] = numAt(d, 0, dt)
             if (prop == 0xD1FA) syncPeakWithFocus()   // 视频对焦模式被机身/面板改动
             return
@@ -6636,10 +6840,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // 大小 + 头部 32B：确认能否读取视频对象（0x9421 大小 / 0x9431 偏移读）
                 try {
-                    val sz = if (usbSession != null) usbSession!!.objectSize(h)
-                    else GPhoto2Bridge.nativeObjectSizeNative(h)
-                    val head = if (usbSession != null) usbSession!!.partialRead(h, 0, 32)
-                    else GPhoto2Bridge.nativePreviewNative(h, 0, 32)
+                    val (sz, head) = synchronized(camMutex) {
+                        val usb = usbSession
+                        val sVal = usb?.objectSize(h) ?: GPhoto2Bridge.nativeObjectSizeNative(h)
+                        val hVal = usb?.partialRead(h, 0L, 32) ?: GPhoto2Bridge.nativePreviewNative(h, 0L, 32)
+                        sVal to hVal
+                    }
                     AppLog.i("GPhoto2", "视频实测 大小 $s=${sz}B 头部=${hexHead(head ?: ByteArray(0), 32)}")
                     // 0x9421 GetObjectSize 原始调用（USB 侧 objectSize() 走 0x1014 会失败）
                     val (rs, ds, _) = synchronized(camMutex) { rawOpAny(0x9421, intArrayOf(h)) }
@@ -6671,12 +6877,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Thread {
             try {
                 val dt = descCache[prop]?.dt ?: 2
-                val rc = synchronized(camMutex) {
-                    writePropVerified(prop, encodeNum(value, dt)) {
+                val (rc, back) = synchronized(camMutex) {
+                    val wrc = writePropVerified(prop, encodeNum(value, dt)) {
                         it.size >= dtSize(dt) && numAt(it, 0, dt) == value
                     }
+                    val rb = readPropRaw(prop)?.let { numAt(it, 0, dt) }
+                    wrc to rb
                 }
-                val back = readPropRaw(prop)?.let { numAt(it, 0, dt) }
                 AppLog.i("GPhoto2", "属性写入 0x%04x = %d rc=0x%04x 读回=%s".format(
                     prop, value, rc, back?.toString() ?: "null"))
             } catch (t: Throwable) {
@@ -7560,7 +7767,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** **视频档口径的能力表**：`descCache` 按通道只查一次（连接时多半还在照片档），
      *  而 0xD1A9 视频光圈在照片档只有 1 个值、视频档 20 个；0xD1F8 的枚举两个档位也不是同一组。
      *  所以视频专有一份，首次切到视频档时查、换通道失效。**不硬编码枚举**——换机型照样以真机 desc 为准。 */
-    private var videoDescCache: HashMap<Int, PropDesc> = HashMap()
+    @Volatile private var videoDescCache: HashMap<Int, PropDesc> = HashMap()
     @Volatile private var videoDescChannel: String? = null
     @Volatile private var videoDescLoading = false
     /** 正在"读齐参数再切档"（防事件连发时并发切档） */
@@ -8089,11 +8296,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *  反馈：点按=红框 → 成功=震动+绿框（持续到下次点按）→ 失败=红框保持。 */
     fun tapFocus(nx: Float, ny: Float) {
         if (!lvActive.value || !connected) return
+        val isMf = if (camVideoMode.value == true) videoFocusIsMf() else focusMode.value == 0x04L
         if (demoMode.value) {
             // 演示：完整反馈链（红框 → 700ms 对焦 → 绿框 + 震动），MF 拦截同真机
             if (focusBusy) return
-            if (focusMode.value == 0x04L) {
-                captureEvent.value = Pair(++captureSeq, "MF 模式下不可点按对焦")
+            if (isMf) {
+                captureEvent.value = Pair(captureSeq.incrementAndGet(), "MF 模式下不可点按对焦")
                 return
             }
             focusBusy = true
@@ -8109,8 +8317,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (focusBusy) return
-        if (focusMode.value == 0x04L) {   // MF：本就不需对焦
-            captureEvent.value = Pair(++captureSeq, "MF 模式下不可点按对焦")
+        if (isMf) {   // MF：本就不需对焦
+            captureEvent.value = Pair(captureSeq.incrementAndGet(), "MF 模式下不可点按对焦")
             return
         }
         // 坐标系优先级：手动标定 > 相机 LV 头上报（机型自适应）> 取景 JPEG 像素（兜底，会偏左上）
@@ -8494,6 +8702,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 秒值 → 机身原标法（最近档匹配；相机值不在阶梯上时退回通用格式化） */
     fun shutterLabel(sec: Double): String {
+        if (!sec.isFinite() || sec <= 0.0) return "—"
         var best: ShutterStep? = null; var bd = Double.MAX_VALUE
         for (s in SHUTTER_LADDER) {
             val d = Math.abs(s.sec - sec) / sec
@@ -8516,7 +8725,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (demoMode.value) {
             // 演示：假写卡延时 → 新"照片"插入列表顶部（演练拍后增量刷新 + 容量减少）
             shutterBusy.value = true
-            captureEvent.value = Pair(++captureSeq,
+            captureEvent.value = Pair(captureSeq.incrementAndGet(),
                 if (shootAf.value) "演示模式：AF + 快门已模拟" else "演示模式：快门已模拟")
             Thread {
                 try { Thread.sleep(1200) } catch (_: InterruptedException) {}
@@ -8548,7 +8757,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             mainHandler.post { shutterBusy.value = false }   // 快门指令返回即解锁：连拍不等写卡/刷新
             if (!ok || captureBubbleOn.value) {
-                val ev = Pair(++captureSeq, msg)
+                val ev = Pair(captureSeq.incrementAndGet(), msg)
                 mainHandler.post { captureEvent.value = ev }
             }
             AppLog.i("GPhoto2", "遥控拍摄: ok=$ok code=0x${(code and 0xFFFF).toString(16)}")
@@ -8698,7 +8907,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 burstWanted = false
                 mainHandler.post {
                     burstActive.value = false
-                    captureEvent.value = Pair(++captureSeq, "演示模式：连拍 $i 张已模拟")
+                    captureEvent.value = Pair(captureSeq.incrementAndGet(), "演示模式：连拍 $i 张已模拟")
                 }
             }.start()
             return
@@ -8737,7 +8946,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 burstWanted = false
                 mainHandler.post {
                     burstActive.value = false
-                    captureEvent.value = Pair(++captureSeq,
+                    captureEvent.value = Pair(captureSeq.incrementAndGet(),
                         abortMsg ?: "连拍结束 · 共 $n 张")
                 }
                 val dt = System.currentTimeMillis() - tStart
@@ -8816,59 +9025,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 拍摄后增量刷新：ObjectAdded 句柄 → 单对象信息行 → 追加进列表（不全量枚举）。
      *  行格式与 listFilesInner 解析同源（"h:stamp:type[:fname]"）；新行内存重排序，
      *  与全量枚举的排序规则一致。返回 false = 拉取失败（调用方回退全量）。 */
-    private fun appendNewObjects(handles: List<Int>): Boolean = synchronized(camMutex) {
-        val lines = ArrayList<String>(handles.size)
-        val seen = HashSet<Int>()                              // 局部去重：handles 本身可能含重复事件
-        for (h in handles) {
-            if (!seen.add(h)) continue
-            if (rowByHandle.containsKey(h)) continue           // 重复事件/上次已入列
-            val line = usbSession?.objectInfoLine(h) ?: GPhoto2Bridge.nativeObjectInfoNative(h)
-            // 视频 0x1014 必失败 → 改从 0x9434 表合成 VID 行（录像结束的增量刷新依赖这条）
-            val finalLine = line ?: videoLineFromStampTable(h)
-            if (finalLine == null) { AppLog.w("GPhoto2", "增量 info($h) 失败 → 回退全量"); return false }
-            lines.add(finalLine)
-        }
-        if (lines.isEmpty()) return true
-        val parsed = lines.mapNotNull { row ->
-            val p = row.split(':', limit = 4)
-            if (p.size < 3) return@mapNotNull null
-            val handle = p[0].toIntOrNull() ?: return@mapNotNull null
-            if (rowByHandle.containsKey(handle)) return@mapNotNull null   // 双保险去重
-            val stamp = p[1]
-            var type = p[2].uppercase()
-            if (type == "VID") {
-                type = probeContainerType(handle)
-                if (type.isEmpty()) return@mapNotNull null
+    private fun appendNewObjects(handles: List<Int>): Boolean {
+        val parsed = synchronized(camMutex) {
+            val lines = ArrayList<String>(handles.size)
+            val seen = HashSet<Int>()                              // 局部去重：handles 本身可能含重复事件
+            for (h in handles) {
+                if (!seen.add(h)) continue
+                if (rowByHandle.containsKey(h)) continue           // 重复事件/上次已入列
+                val line = usbSession?.objectInfoLine(h) ?: GPhoto2Bridge.nativeObjectInfoNative(h)
+                // 视频 0x1014 必失败 → 改从 0x9434 表合成 VID 行（录像结束的增量刷新依赖这条）
+                val finalLine = line ?: videoLineFromStampTable(h)
+                if (finalLine == null) { AppLog.w("GPhoto2", "增量 info($h) 失败 → 回退全量"); return false }
+                lines.add(finalLine)
             }
-            val fileNo = p.getOrNull(3)?.substringBeforeLast('.')
-            val seq = p[0].takeLast(4).padStart(4, '0')
-            val name = when (type) {
-                "JPG" -> "IMG_${stamp}_$seq.jpg"
-                "NEF" -> "IMG_${stamp}_$seq.nef"
-                "MOV" -> "VID_${stamp}_$seq.mov"
-                else -> "VID_${stamp}_$seq.mp4"
+            if (lines.isEmpty()) return true
+            lines.mapNotNull { row ->
+                val p = row.split(':', limit = 4)
+                if (p.size < 3) return@mapNotNull null
+                val handle = p[0].toIntOrNull() ?: return@mapNotNull null
+                if (rowByHandle.containsKey(handle)) return@mapNotNull null   // 双保险去重
+                val stamp = p[1]
+                var type = p[2].uppercase()
+                if (type == "VID") {
+                    type = probeContainerType(handle)
+                    if (type.isEmpty()) return@mapNotNull null
+                }
+                val fileNo = p.getOrNull(3)?.substringBeforeLast('.')
+                val seq = p[0].takeLast(4).padStart(4, '0')
+                val name = when (type) {
+                    "JPG" -> "IMG_${stamp}_$seq.jpg"
+                    "NEF" -> "IMG_${stamp}_$seq.nef"
+                    "MOV" -> "VID_${stamp}_$seq.mov"
+                    else -> "VID_${stamp}_$seq.mp4"
+                }
+                PhotoRow(name, handle, type, stamp, fileNo)
             }
-            PhotoRow(name, handle, type, stamp, fileNo)
         }
         if (parsed.isEmpty()) return true
-        // 原子快照提交：addAll+sort 是多步结构写，与主线程并发修改交错时
-        // SnapshotStateList 可能出现重复元素（LazyGrid key 重复闪退的根源）
-        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+        parsed.forEach { rowByHandle[it.handle] = it }
+        // 主线程原子提交：杜绝 IO 线程与 Compose 组合并发写 SnapshotStateList
+        runOnMain {
             photoRows.addAll(parsed)
             photoRows.sortWith(
                 compareByDescending<PhotoRow> { it.stamp }
                     .thenByDescending { it.captureSeq() }
                     .thenBy { if (it.type.equals("NEF", true)) 1 else 0 }
             )
+            dedupePhotoRows()
+            rebuildRowIndex()
+            refreshPairRows()
+            if (chunkedLoad.value) displayLimit.value += parsed.size
         }
-        dedupePhotoRows()
-        rebuildRowIndex()
-        refreshPairRows()
         startPreviewLoading(parsed)
-        startProtectionScan(parsed)
-        if (chunkedLoad.value) displayLimit.value += parsed.size
-        AppLog.i("GPhoto2", "增量刷新 +${parsed.size}（总 ${photoRows.size}）")
-        true
+        if (protScanState.value != "running") startProtectionScan(parsed)
+        AppLog.i("GPhoto2", "增量刷新 +${parsed.size}")
+        return true
     }
 
     /** 防御性全表句柄去重：任何写入路径的并发交错都可能在 photoRows 留下重复
@@ -8949,7 +9160,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** R15 相机档位：true=视频档（0xD1A6=1）/ false=照片档 / null=未知（读不到） */
     val camVideoMode = mutableStateOf<Boolean?>(null)
     @Volatile private var movieBusy = false
-    private var movieStartAt = 0L
+    @Volatile private var movieStartAt = 0L
     /** 录制计时器：每秒把 movieElapsedSec 推一格（停止时把自己从队列摘掉） */
     private val movieTick = object : Runnable {
         override fun run() {
@@ -8966,6 +9177,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var lvThread: Thread? = null
     /** 取景线程代数：setLvEnabled/closeRemote 快速关开时旧线程凭代数退出，绝不复活 */
     private val lvGen = java.util.concurrent.atomic.AtomicInteger(0)
+    /** 当前拥有相机取景态的会话代数（0=无活跃会话；用于防止旧线程退出时误杀新会话） */
+    private val lvActiveGen = java.util.concurrent.atomic.AtomicInteger(0)
 
     /* ---------- 拍摄设置（设置页「拍摄」分区） ---------- */
     val captureRefreshOn = mutableStateOf(prefs.getBoolean("set_capture_refresh", true))
@@ -9083,6 +9296,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val hist = proc.histogram(rgb = true)
                 val t1 = SystemClock.uptimeMillis()
                 val peak = proc.peak(0xFFFF3B30.toInt(), UiSpec.peakThreshold(1))
+                    ?: throw IllegalStateException("peak 未初始化")
                 val t2 = SystemClock.uptimeMillis()
 
                 // 稳定态成本：预热 5 帧后取 30 帧平均（首帧含 JIT/分配，不能当逐帧成本看）
@@ -9104,7 +9318,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val lit = arr.count { (it ushr 24) != 0 }
                 // 三档灵敏度各点亮多少像素（同一张合成图；对比度够直观看出档位间距是否合理）
                 val litBySens = (0..2).map { s ->
-                    val b = proc.peak(0xFFFF3B30.toInt(), UiSpec.peakThreshold(s))
+                    val b = proc.peak(0xFFFF3B30.toInt(), UiSpec.peakThreshold(s)) ?: return@map 0
                     val a2 = IntArray(b.width * b.height)
                     b.getPixels(a2, 0, b.width, 0, 0, b.width, b.height)
                     a2.count { (it ushr 24) != 0 }
@@ -9198,7 +9412,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeRemote() {
         remoteOpen.value = false
+        stopBurst()
+        resetMovieState()
+        cancelLvAutoRestart()
         stopStatusPoll()
+        lvActiveGen.set(0)
         lvThreadRunning = false    // 循环自行退出并 EndLiveView
         lvGen.incrementAndGet()    // 代数失效：防快速关开后旧线程复活
         lvThread = null
@@ -9223,6 +9441,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 取景关闭：构图卡片依赖取景画面，若开着则一并收起（按钮同时变灰禁点）
         if (remoteSheet.value == RemoteSheet.GRID) remoteSheet.value = RemoteSheet.NONE
         demoLvRunning = false
+        lvActiveGen.set(0)
         lvThreadRunning = false
         lvGen.incrementAndGet()   // 旧取景线程（真机/演示）即刻退出
     }
@@ -9301,7 +9520,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 取景叠加层计算（**只在取景线程调用**，别放主线程）：同一帧降采样一次，
      *  直方图与峰值共用；两者都关时立即返回（零开销）。
      *  返回本帧耗时 ms，由取景循环并进 2s 统计日志的 `ov=` 字段。 */
-    private fun processLvOverlays(bmp: android.graphics.Bitmap): Long {
+    private fun processLvOverlays(bmp: android.graphics.Bitmap, gen: Int = lvGen.get()): Long {
         val hm = histMode.value
         val pk = peakOn.value
         if (hm == 0 && !pk) return 0L
@@ -9334,7 +9553,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (hist != null || peak != null) {
             mainHandler.post {
-                if (!lvThreadRunning) return@post
+                if (!lvThreadRunning || lvGen.get() != gen) return@post
                 hist?.let { lvHist.value = it }
                 peak?.let { lvPeak.value = it }
             }
@@ -9347,17 +9566,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (lvThreadRunning) return
         lvThreadRunning = true
         val gen = lvGen.incrementAndGet()   // 本轮取景会话代数
+        lvActiveGen.set(gen)
         wifiLvEx = null          // R5：每次取景会话重新探测 0x9428 优先路径
         wifiLvFallback = 0
         lvLevelSupported = true   // R7：每次取景会话重置水平仪可用锁存
         lvHeaderLogged2 = null
-        lvFps.value = null        // 新会话先清帧率角标，等首个 2s 窗口出数
+        runOnMain { lvFps.value = null }    // 新会话先清帧率角标，等首个 2s 窗口出数
         val th = Thread {
             var opened = false
             try {
                 synchronized(camMutex) {
                     // T1：StartLiveView 重试 ×5（300ms，Z 传同款）——刚拍完/相机忙时的 0x2019 瞬拒
                     for (attempt in 0 until 5) {
+                        if (lvGen.get() != gen) break
                         opened = (usbSession?.startLiveView()
                             ?: GPhoto2Bridge.nativeStartLiveViewNative()) == 0x2001
                         if (opened) break
@@ -9367,22 +9588,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (t: Throwable) { AppLog.w("GPhoto2", "StartLiveView 异常: ${t.message}") }
             mainHandler.post {
+                if (lvGen.get() != gen) return@post
                 lvSupported.value = opened
                 lvActive.value = opened
                 lvText.value = if (opened) "正在连接取景…" else "当前连接方式不支持实时取景"
             }
             AppLog.i("GPhoto2", "StartLiveView opened=$opened")
             if (!opened) {
-                lvThreadRunning = false
+                if (lvActiveGen.compareAndSet(gen, 0)) lvThreadRunning = false
                 // R6 起取景诊断：重试全败后读 0xD1A4 禁止条件位图（相机 IO 在取景线程做，勿占主线程）
-                val diag = lvProhibitText()
+                val diag = if (lvGen.get() == gen) lvProhibitText() else null
                 mainHandler.post {
+                    if (lvGen.get() != gen) return@post
                     lvSupported.value = false; lvActive.value = false
                     lvText.value = diag ?: "当前连接方式不支持实时取景"
                 }
                 return@Thread
             }
-            mainHandler.post { lvFrame.value = null }
+            mainHandler.post { if (lvGen.get() == gen) lvFrame.value = null }
             lvSpaceW = 0; lvSpaceH = 0; lvAfBoxes = emptyList(); lvHeaderLogged = false
             var failStreak = 0
             var decFailStreak = 0
@@ -9414,10 +9637,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (deg == null) {
                         lvLevelSupported = false
                         AppLog.i("GPhoto2", "R7: 0xD067 不可用，本会话水平仪停用")
-                        mainHandler.post { lvLevelDeg.value = null }
+                        mainHandler.post { if (lvGen.get() == gen) lvLevelDeg.value = null }
                     } else if (lvLevelOn.value) {
                         // 读取期间开关被关掉：只锁存数据不上屏（UI 侧同样按开关显隐）
-                        mainHandler.post { lvLevelDeg.value = deg }
+                        mainHandler.post { if (lvGen.get() == gen && lvLevelOn.value) lvLevelDeg.value = deg }
                     }
                 }
                 val f0 = SystemClock.uptimeMillis()
@@ -9440,7 +9663,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val n = statFrames.coerceAtLeast(1)
                         val fps = statFrames * 1000f / (nowU - statWin)
                         // 取景框右上角显示实测帧率（UI 侧只在有画面时显示）
-                        mainHandler.post { if (lvThreadRunning) lvFps.value = fps }
+                        mainHandler.post { if (lvThreadRunning && lvGen.get() == gen) lvFps.value = fps }
                         AppLog.i("GPhoto2", "LV fps=%.1f fetch=%.0fms decode=%.0fms ov=%.1fms %dKB/帧 miss=%d".format(
                             fps,
                             statFetch.toDouble() / n, statDecode.toDouble() / n,
@@ -9452,14 +9675,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (bmp != null) {
                         decFailStreak = 0
                         // 叠加层（直方图/峰值）先算，再发布画面：同一帧只降采样一次
-                        val ovMs = processLvOverlays(bmp)
+                        val ovMs = processLvOverlays(bmp, gen)
                         statOverlay += ovMs
                         // V 级：逐帧明细（仅"详细日志"开启时入文件；平时只走 logcat）
                         if (AppLog.verbose) AppLog.v(
                             "GPhoto2", "LV帧 fetch=${fMs}ms decode=${dMs}ms ov=${ovMs}ms bytes=${raw.size}"
                         )
                         // publishFrame：画面 + 实测比例一起发布（比例持久化，下次开页不再先 4:3 后跳）
-                        mainHandler.post { if (lvThreadRunning) publishFrame(bmp) }
+                        mainHandler.post { if (lvThreadRunning && lvGen.get() == gen) publishFrame(bmp) }
                     } else {
                         // 截出了 JPEG 但解码失败：数据半截/格式异常，计入连败防止无限刷
                         if (++decFailStreak >= 40) { AppLog.w("GPhoto2", "LV 解码连败 40 帧退出"); break }
@@ -9473,19 +9696,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     try { Thread.sleep(200) } catch (_: InterruptedException) {}
                 }
             }
-            try {
-                synchronized(camMutex) {
-                    usbSession?.endLiveView() ?: GPhoto2Bridge.nativeEndLiveViewNative()
+            // 仅当尚无新一轮取景接管时才发送 EndLiveView 并清理 UI（防快速关-开误杀新会话）
+            val noSuccessor = lvActiveGen.compareAndSet(gen, 0) || lvActiveGen.get() == 0
+            if (noSuccessor) {
+                try {
+                    synchronized(camMutex) {
+                        if (lvActiveGen.get() == 0) {
+                            usbSession?.endLiveView() ?: GPhoto2Bridge.nativeEndLiveViewNative()
+                        }
+                    }
+                } catch (_: Throwable) {}
+                if (lvActiveGen.get() == 0) lvThreadRunning = false
+                mainHandler.post {
+                    if (lvActiveGen.get() != 0) return@post
+                    lvActive.value = false; lvFrame.value = null; lvFps.value = null; lvLevelDeg.value = null
+                    lvHist.value = null; lvPeak.value = null
+                    // 循环退出（异常连败或正常关闭）：lvSupported 置 false 让 UI 落到文案分支，
+                    // 避免停在"正在连接取景…"转圈（2026-10-18 实机反馈）
+                    lvSupported.value = false
+                    lvText.value = "取景已断开"
                 }
-            } catch (_: Throwable) {}
-            lvThreadRunning = false
-            mainHandler.post {
-                lvActive.value = false; lvFrame.value = null; lvLevelDeg.value = null
-                lvHist.value = null; lvPeak.value = null
-                // 循环退出（异常连败或正常关闭）：lvSupported 置 false 让 UI 落到文案分支，
-                // 避免停在"正在连接取景…"转圈（2026-10-18 实机反馈）
-                lvSupported.value = false
-                lvText.value = "取景已断开"
             }
         }
         lvThread = th
@@ -9557,7 +9787,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun autoFocusDrive() {
         if (!lvActive.value || !connected) return
         if (demoMode.value) {
-            captureEvent.value = Pair(++captureSeq, "演示模式：AF 已模拟")
+            captureEvent.value = Pair(captureSeq.incrementAndGet(), "演示模式：AF 已模拟")
             return
         }
         Thread {
@@ -9694,7 +9924,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 取景内气泡提示（受"拍摄气泡"开关控制） */
     private fun bubble(msg: String) {
-        if (captureBubbleOn.value) mainHandler.post { captureEvent.value = Pair(++captureSeq, msg) }
+        if (captureBubbleOn.value) mainHandler.post { captureEvent.value = Pair(captureSeq.incrementAndGet(), msg) }
     }
 
     /** 后台刷新存储容量（双通道分发；失败静默留空，不影响主流程）
@@ -9764,8 +9994,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             startProtectionScan(photoRows.toList())   // 开着时打开开关：立刻补扫一轮
         }
     }
-    /** 受保护张数（随渐进扫描增长）；derivedStateOf 保证网格徽标与计数同步刷新 */
-    val protectedCount: State<Int> = derivedStateOf { photoRows.count { it.isProtected.value } }
+    /** 受保护张数（增量维护，避免 derivedStateOf 逐行订阅 O(N) 依赖爆炸） */
+    private val protectedCountState = mutableStateOf(0)
+    val protectedCount: State<Int> get() = protectedCountState
+
+    private fun markRowProtected(r: PhotoRow) {
+        runOnMain {
+            if (!r.isProtected.value) {
+                r.isProtected.value = true
+                protectedCountState.value++
+            }
+        }
+    }
 
     fun startProtectionScan(rows: List<PhotoRow>) {
         if (demoMode.value || !connected) return
@@ -9813,7 +10053,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (p) {
                     hit++
                     mainHandler.post {
-                        if (gen == protScanGen.get()) r.isProtected.value = true
+                        if (gen == protScanGen.get()) markRowProtected(r)
                     }
                 }
             }
@@ -9910,7 +10150,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     true -> {
                         prot++
                         failStreak = 0
-                        mainHandler.post { r.isProtected.value = true }   // 预检确认：回写徽标
+                        markRowProtected(r)   // 预检确认：回写徽标并同步计数
                     }
                     false -> failStreak = 0
                     null -> {
@@ -9946,6 +10186,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (storageMode.value) { runStorageDelete(plan); return }
         Thread {
             var ok = 0; var prot = 0; var fail = 0
+            val deletedHandles = HashSet<Int>()
             val codes = StringBuilder()
             for (r in plan.rows) {
                 if (!connected) break
@@ -9959,13 +10200,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } catch (t: Throwable) { -2 }
                 when {
-                    code == 0x2001 -> { ok++; removePhotoRow(r.handle) }
+                    code == 0x2001 -> { ok++; deletedHandles.add(r.handle) }
                     // 0x200D = PTP_RC_ReadOnlyObject：相机端「保护/只读」（Z6 II 实测拒绝码）。
                     // 0x2009 = Invalid ObjectHandle 也按受保护计（句柄失效/跨会话旧句柄）。
                     code == 0x200D || code == 0x2009 -> {
                         prot++
-                        // 从相机端确认受保护：回写徽标，下次删除前有预警
-                        mainHandler.post { r.isProtected.value = true }
+                        // 从相机端确认受保护：回写徽标并同步计数，下次删除前有预警
+                        markRowProtected(r)
                     }
                     else -> {
                         fail++
@@ -9974,13 +10215,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+            if (deletedHandles.isNotEmpty()) removePhotoRows(deletedHandles)
             deleteBusy.value = false
             val interrupted = ok + prot + fail < plan.rows.size
             if (prot == 0 && fail == 0 && !interrupted) {
                 // 全部删除成功：不弹结果框，改由 UI 弹底部小气泡（删除成功 N 张）后自动消失
                 deleteResult.value = null
                 deleteResultTitle.value = null
-                deleteOkEvent.value = Triple(++deleteOkSeq, ok, plan.rows.any { it.isVideo })
+                deleteOkEvent.value = Triple(deleteOkSeq.incrementAndGet(), ok, plan.rows.any { it.isVideo })
                 AppLog.i("GPhoto2", "机内删除完成: ok=$ok / 共${plan.rows.size}（成功静默，气泡提示）")
             } else {
                 deleteResultTitle.value = when {
@@ -10016,6 +10258,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Thread {
             var ok = 0
             var fail = 0
+            val deletedHandles = HashSet<Int>()
             for (r in plan.rows) {
                 val uri = r.sourceUri
                 if (uri == null) { fail++; continue }
@@ -10027,16 +10270,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (done) {
                     ok++
-                    removePhotoRow(r.handle)
+                    deletedHandles.add(r.handle)
                     AppLog.i("DL", "U 盘已删除 ${r.name}")
                 } else fail++
             }
+            if (deletedHandles.isNotEmpty()) removePhotoRows(deletedHandles, updateStorageCount = true)
             deleteBusy.value = false
             val cu = if (plan.rows.any { it.isVideo }) "个" else "张"
             if (fail == 0) {
                 deleteResult.value = null
                 deleteResultTitle.value = null
-                deleteOkEvent.value = Triple(++deleteOkSeq, ok, plan.rows.any { it.isVideo })
+                deleteOkEvent.value = Triple(deleteOkSeq.incrementAndGet(), ok, plan.rows.any { it.isVideo })
                 AppLog.i("DL", "U 盘删除完成 ok=$ok / 共${plan.rows.size}")
             } else {
                 deleteResultTitle.value = if (ok == 0) "删除失败" else "删除未完成"
@@ -10050,26 +10294,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }.apply { name = "usb-storage-delete"; isDaemon = true }.start()
     }
 
-    /** 删除成功后本地行移除 + 选中态同步 + 配对缓存重建（已下载标记与本地文件不动）。
-     *  ⚠️ 必须整体 post 主线程：photoRows 是 SnapshotStateList，IO 线程 removeAll 与
-     *  主线程 derivedStateOf{computeFilteredPhotos()} 的迭代并发 = ConcurrentModificationException
-     *  （实测堆栈 StateListIterator.validateModification ← computeFilteredPhotos，选 4 张删到第 2/3 张即崩，
-     *  且崩溃会中断 confirmDelete 循环导致"删不全"）。计数 ok++ 留在 IO 线程，仅状态变更回主线程。 */
+    /** 删除成功后批量本地行移除 + 选中态/受保护计数同步 + 单次配对缓存重建（已下载标记与本地文件不动）。
+     *  ⚠️ 必须整体跑在主线程：photoRows 是 SnapshotStateList，杜绝并发修改与 O(K×N log N) 重建。 */
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
-    private fun removePhotoRow(handle: Int) {
-        mainHandler.post {
-            val row = photoRows.firstOrNull { it.handle == handle } ?: return@post
-            if (row.selected.value) {
-                selectedCount.value = (selectedCount.value - 1).coerceAtLeast(0)
-                bumpDaySelected(row.stamp.take(8), -1)
+    private fun runOnMain(block: () -> Unit) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block()
+        else mainHandler.post(block)
+    }
+
+    private fun removePhotoRows(handles: Set<Int>, updateStorageCount: Boolean = false) {
+        if (handles.isEmpty()) return
+        runOnMain {
+            var removedSelected = 0
+            var removedProt = 0
+            val removedRows = ArrayList<PhotoRow>(handles.size)
+            for (r in photoRows) {
+                if (r.handle !in handles) continue
+                removedRows.add(r)
+                if (r.selected.value) {
+                    removedSelected++
+                    bumpDaySelected(r.stamp.take(8), -1)
+                }
+                if (r.isProtected.value) removedProt++
             }
-            photoRows.removeAll { it.handle == handle }
-            rowByHandle.remove(handle)
+            if (removedRows.isEmpty()) return@runOnMain
+            if (removedSelected > 0) {
+                selectedCount.value = (selectedCount.value - removedSelected).coerceAtLeast(0)
+                selectedRowsSet.value = selectedRowsSet.value - removedRows.toSet()
+            }
+            if (removedProt > 0) {
+                protectedCountState.value = (protectedCountState.value - removedProt).coerceAtLeast(0)
+            }
+            photoRows.removeAll { it.handle in handles }
+            handles.forEach { rowByHandle.remove(it) }
             refreshPairRows()
             val alive = pairRowsAll.mapTo(HashSet()) { it.key }
             if (pairSelection.value.any { it !in alive }) {
                 pairSelection.value = pairSelection.value.filterTo(LinkedHashSet()) { it in alive }
+            }
+            if (updateStorageCount && storageMode.value) {
+                storageFileCount.value = photoRows.size
             }
         }
     }
@@ -10102,6 +10367,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         pollerRunning = true
         eventThread = Thread {
             var failStreak = 0
+            var cmdFailStreak = 0
             var beats = 0
             val t0 = System.currentTimeMillis()
             while (pollerRunning && connected) {
@@ -10112,19 +10378,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val evs = try { synchronized(camMutex) { usb.getEvents() } } catch (t: Throwable) { null }
                     ok = true
                     if (evs != null) {
-                        var props: MutableList<Int>? = null
-                        for ((c, p) in evs) {
-                            when (c) {
-                                0x4002, 0xC101 -> usbPendingHandles.add(p)
-                                // 机身快门拍摄完成（PTP CaptureComplete，实测不带句柄）：
-                                // 机身拍不会走 App 的拍摄流程，只能靠事件触发刷新（2026-10-24）
-                                0x400D -> onBodyCaptureComplete()
-                                0x4006 -> (props ?: ArrayList<Int>(4).also { props = it }).add(p)
-                                // 其余事件码留痕（量很小）：判断 USB 上到底会推哪些事件
-                                else -> AppLog.i("GPhoto2", "usb事件 0x%04x p=%d".format(c, p))
+                        try {
+                            var props: MutableList<Int>? = null
+                            for ((c, p) in evs) {
+                                when (c) {
+                                    0x4002, 0xC101 -> usbPendingHandles.add(p)
+                                    // 机身快门拍摄完成（PTP CaptureComplete，实测不带句柄）：
+                                    // 机身拍不会走 App 的拍摄流程，只能靠事件触发刷新（2026-10-24）
+                                    0x400D -> onBodyCaptureComplete()
+                                    0x4006 -> (props ?: ArrayList<Int>(4).also { props = it }).add(p)
+                                    // 其余事件码留痕（量很小）：判断 USB 上到底会推哪些事件
+                                    else -> AppLog.i("GPhoto2", "usb事件 0x%04x p=%d".format(c, p))
+                                }
                             }
+                            props?.let { if (it.isNotEmpty()) onPropsChanged(it.toIntArray()) }
+                        } catch (t: Throwable) {
+                            AppLog.w("GPhoto2", "usb事件分发异常: ${t.message}")
                         }
-                        props?.let { if (it.isNotEmpty()) onPropsChanged(it.toIntArray()) }
                     }
                 } else {
                     ok = try {
@@ -10133,12 +10403,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     // P2：本拍顺带取走属性变更（0x4006），按白名单决定回读哪些
                     if (ok) {
                         try {
-                            GPhoto2Bridge.nativePropChangesNative()?.let { if (it.isNotEmpty()) onPropsChanged(it) }
+                            val changes = synchronized(camMutex) { GPhoto2Bridge.nativePropChangesNative() }
+                            if (changes != null && changes.isNotEmpty()) onPropsChanged(changes)
                         } catch (_: Throwable) {}
                         // 机身拍摄完成（0x400D）：Wi-Fi 的事件码只有 native 台账里有（取完即清空），
                         // 取出来扫一遍，命中就触发刷新（2026-10-24，与 USB 分支对齐）
                         try {
-                            val ledger = GPhoto2Bridge.nativeEventLogNative()
+                            val ledger = synchronized(camMutex) { GPhoto2Bridge.nativeEventLogNative() }
                             if (ledger != null && ledger.isNotEmpty()) {
                                 // 只打非属性事件（0x4006 会很频繁，打了会刷屏）—— 用于确认 Wi-Fi 是否上报 0x400D
                                 val others = (ledger.indices step 2).map { ledger[it] }.filter { it != 0x4006 }
@@ -10170,10 +10441,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // 命令通道体检：**事件通道活着不等于命令通道活着**（2026-10-20 卡死现场：
                 // poll 一直 ok、所有 getprop 却 r=-3 rc=0x0000，App 就一直"连着"但什么都不动）。
                 // 0x90C8 DeviceReady 最便宜；只有 rc=0x0000（传输层失败）才算死，0x2019(忙) 不算。
+                // 使用独立计数 cmdFailStreak，避免被事件 poll ok 拍清零。
                 if (ok && beats % 4 == 0) {
                     val hbRc = try {
                         synchronized(camMutex) {
-                            if (usbSession != null) usbSession?.deviceReady() ?: -1
+                            val curUsb = usbSession
+                            if (curUsb != null) curUsb.deviceReady()
                             else {
                                 val b = GPhoto2Bridge.nativeRawOpNative(0x90C8, intArrayOf())
                                 if (b != null && b.size >= 2)
@@ -10182,12 +10455,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     } catch (t: Throwable) { -1 }
                     if (hbRc == 0 || hbRc == -1) {
-                        failStreak++
-                        AppLog.w("GPhoto2", "命令通道体检失败 rc=$hbRc → failStreak=$failStreak")
-                        if (failStreak >= 3 && connected) {
+                        cmdFailStreak++
+                        AppLog.w("GPhoto2", "命令通道体检失败 rc=$hbRc → cmdFailStreak=$cmdFailStreak")
+                        if (cmdFailStreak >= 3 && connected) {
                             markSessionLost("相机无响应")
                             break
                         }
+                    } else {
+                        cmdFailStreak = 0
                     }
                 }
                 // USB 用 300ms（事务便宜，求实时）；连拍时放宽到 800ms，别跟快门抢管道。
@@ -10442,7 +10717,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (connected || connecting || !reconnWaiting) return
                 val gen = ++reconnGen                  // 作废挂起的退避定时
                 AppLog.i("GPhoto2", "网络事件：Wi-Fi 已恢复 → 提前发起重连")
-                mainHandler.post { fireReconnect(gen, "网络恢复") }
+                Thread { fireReconnect(gen, "网络恢复") }.apply {
+                    isDaemon = true
+                    name = "net-reconnect"
+                    start()
+                }
             }
         }
         try {
@@ -10496,9 +10775,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun startKeepAlive() {
         try {
             val wm = ctx.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
-            if (wifiLock == null)
-                wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "nikon-cam")
+            if (wifiLock == null) {
+                val lockMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(lockMode, "nikon-cam")
                     .apply { setReferenceCounted(false); acquire() }
+            }
             AppLog.i("GPhoto2", "WifiLock isHeld=${wifiLock?.isHeld}")
         } catch (t: Throwable) {
             AppLog.i("GPhoto2", "WifiLock 失败: $t")
@@ -10533,14 +10819,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** App 真正退出（isFinishing）时整体清理 */
+    private val shutdownDone = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    override fun onCleared() {
+        super.onCleared()
+        shutdown()
+    }
+
+    /** App 真正退出（isFinishing / onCleared）时整体清理 */
     fun shutdown() {
+        if (!shutdownDone.compareAndSet(false, true)) return
+        connected = false
+        stopBurst()
+        closeRemote()
         stopEventPolling()
         cancelAutoReconnect()       // 作废排队中的重连 + 注销网络监听
         stopKeepAlive()
-        usbSession?.let { s -> synchronized(camMutex) { runCatching { s.close() } } }
+        speedTicker?.interrupt()
+        thumbIoThread?.interrupt()
+        eventSyncExec.shutdownNow()
+        refreshExec.shutdownNow()
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { ctx.unregisterReceiver(usbReceiver) }
+        configCallbacks?.let {
+            runCatching { ctx.unregisterComponentCallbacks(it) }
+            configCallbacks = null
+        }
+        AppLog.sessionSnapshot = null
+        clearHiresCache()
+        thumbMem.evictAll()
+        thumbFast.clear()
+        thumbRowByKey.clear()
+        val oldUsb = usbSession
         usbSession = null
-        GPhoto2Bridge.nativeTransferClose()
-        if (ptpPath.isNotEmpty()) GPhoto2Bridge.nativeExit()
+        val hadPtp = ptpPath.isNotEmpty()
+        ptpPath = ""
+        synchronized(camMutex) {
+            runCatching { oldUsb?.close() }
+            GPhoto2Bridge.nativeTransferClose()
+            if (hadPtp) runCatching { GPhoto2Bridge.nativeExit() }
+        }
     }
 }

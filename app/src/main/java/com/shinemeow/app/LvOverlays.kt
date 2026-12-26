@@ -68,6 +68,7 @@ internal class LvOverlayProcessor {
     private var useA = true
 
     /** 降采样当前帧并取像素 + 预算亮度。一帧只调一次，直方图与峰值共用。 */
+    @Synchronized
     fun beginFrame(src: Bitmap) {
         if (src.width <= 0 || src.height <= 0) return
         val tw = UiSpec.PEAK_SCALE_W
@@ -98,6 +99,7 @@ internal class LvOverlayProcessor {
 
     /** 直方图：rgb=true 时附带三通道。按 1~254 桶的最大值归一化
      *  （忽略纯黑/纯白两个贴边尖峰，否则暗部细节永远压成一条线）。 */
+    @Synchronized
     fun histogram(rgb: Boolean): LvHistogram {
         val n = 256
         val lb = IntArray(n)
@@ -120,8 +122,11 @@ internal class LvOverlayProcessor {
         )
     }
 
-    /** 峰值掩码位图：Sobel 梯度超阈值处涂 argb（其余透明）。返回乒乓后的那张。 */
-    fun peak(argb: Int, threshold: Int): Bitmap {
+    /** 峰值掩码位图：Sobel 梯度超阈值处涂 argb（其余透明）。返回乒乓后的那张；尚未 beginFrame 返回 null。 */
+    @Synchronized
+    fun peak(argb: Int, threshold: Int): Bitmap? {
+        val dst = if (useA) peakA else peakB
+        if (w <= 2 || h <= 2 || dst == null) return null
         java.util.Arrays.fill(mask, 0)
         val lum = luma
         val m = mask
@@ -144,7 +149,6 @@ internal class LvOverlayProcessor {
                 if (abs(gx) + abs(gy) >= threshold) m[i] = argb
             }
         }
-        val dst = if (useA) peakA!! else peakB!!
         useA = !useA
         dst.setPixels(m, 0, wl, 0, 0, wl, hl)
         return dst
@@ -202,10 +206,10 @@ fun HistogramOverlay(hist: LvHistogram?, mode: Int, modifier: Modifier = Modifie
                 drawPath(curve(d.luma, cw, ch, closed = true), UiSpec.HIST_LUMA_FILL, style = Fill)
                 drawPath(
                     curve(d.luma, cw, ch, closed = false), UiSpec.HIST_LUMA_LINE,
-                    style = Stroke(UiSpec.HIST_STROKE.dp.toPx())
+                    style = Stroke(UiSpec.HIST_STROKE)
                 )
             } else {
-                val sw = Stroke(UiSpec.HIST_STROKE.dp.toPx())
+                val sw = Stroke(UiSpec.HIST_STROKE)
                 d.r?.let { drawPath(curve(it, cw, ch, false), UiSpec.HIST_R, style = sw) }
                 d.g?.let { drawPath(curve(it, cw, ch, false), UiSpec.HIST_G, style = sw) }
                 d.b?.let { drawPath(curve(it, cw, ch, false), UiSpec.HIST_B, style = sw) }

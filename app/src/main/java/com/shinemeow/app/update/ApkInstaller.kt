@@ -69,7 +69,7 @@ object ApkInstaller {
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${context.packageName}"),
         ).apply {
-            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context.findActivity() == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
     /** 用系统安装器打开已校验的缓存 APK（调用方尽量传入前台 Activity） */

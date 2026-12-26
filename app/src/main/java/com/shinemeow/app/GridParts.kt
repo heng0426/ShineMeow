@@ -125,6 +125,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -358,6 +359,7 @@ internal fun MainActivity.CanvasBadge(
             android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 this.textSize = textSizePx
                 color = android.graphics.Color.WHITE
+                fontFeatureSettings = com.shinemeow.app.ui.theme.TNUM
             }
         }
         val textW = remember(text, textSizePx) { paint.measureText(text) }
@@ -743,7 +745,8 @@ internal fun BoxScope.GridScrollbarOverlay(
             // 网格滚动速度用相邻帧的内容像素差 / 时间，正常滑动时也能看到真实速度。
             var fps by remember { mutableFloatStateOf(0f) }
             var liveSpeed by remember { mutableFloatStateOf(0f) }
-            LaunchedEffect(state, geo) {
+            LaunchedEffect(state, geo, DbgPerf.available) {
+                if (!DbgPerf.available) return@LaunchedEffect
                 var frames = 0
                 var fpsT0 = 0L
                 var prevT = -1L
@@ -774,7 +777,7 @@ internal fun BoxScope.GridScrollbarOverlay(
                 }
             }
             var diagText by remember { mutableStateOf("") }
-            LaunchedEffect(Unit) {
+            LaunchedEffect(DbgPerf.available) {
                 if (!DbgPerf.available) return@LaunchedEffect
                 val us = java.util.Locale.US
                 while (true) {
@@ -1023,13 +1026,27 @@ internal fun BoxScope.GridScrollbarOverlay(
 
         val targetPix = remember { mutableFloatStateOf(-1f) }
         LaunchedEffect(state, geo) {
+            var prevCur = Float.NaN
+            var stuckFrames = 0
             while (true) {
+                // 空闲时挂起等待目标变化，彻底消除空闲 120Hz 空转
+                if (targetPix.floatValue < 0f) {
+                    prevCur = Float.NaN
+                    stuckFrames = 0
+                    snapshotFlow { targetPix.floatValue }.first { it >= 0f }
+                }
                 withFrameNanos { }
-                val g = geo ?: continue
+                val g = geo
                 val ty = targetPix.floatValue
-                if (ty < 0f || g.itemY.isEmpty()) continue
+                if (g == null || ty < 0f || g.itemY.isEmpty()) {
+                    targetPix.floatValue = -1f
+                    continue
+                }
                 val ci = state.firstVisibleItemIndex
-                if (ci >= g.itemY.size) continue
+                if (ci >= g.itemY.size) {
+                    targetPix.floatValue = -1f
+                    continue
+                }
                 val cur = g.itemY[ci] + state.firstVisibleItemScrollOffset
                 val d = ty - cur
                 val ad = kotlin.math.abs(d)
@@ -1039,15 +1056,25 @@ internal fun BoxScope.GridScrollbarOverlay(
                     continue
                 }
                 if (ad <= g.rowStride * UiSpec.SCROLLBAR_PIXEL_STEP_ROWS) {
-                    state.dispatchRawDelta(d * 0.5f)
+                    val consumed = state.dispatchRawDelta(d * 0.5f)
+                    if (kotlin.math.abs(consumed) < 0.5f ||
+                        (!prevCur.isNaN() && kotlin.math.abs(cur - prevCur) < 0.5f)
+                    ) {
+                        if (++stuckFrames >= 3) targetPix.floatValue = -1f
+                    } else {
+                        stuckFrames = 0
+                    }
+                    prevCur = cur
                 } else {
                     val idx = g.indexAt(ty)
                     val off = (ty - g.itemY[idx]).toInt().coerceAtLeast(0)
+                    stuckFrames = 0
+                    prevCur = cur
                     uiScope.launch { state.scrollToItem(idx, off) }
                 }
             }
         }
-        val currentOnDragging = onDragging
+        val currentOnDragging by rememberUpdatedState(onDragging)
         val density = LocalDensity.current
         val origin = remember { FloatArray(2) }   // 本节点在窗口中的左上角（换算气泡坐标用）
         return remember(state, density, geo) {
@@ -1104,50 +1131,54 @@ internal fun BoxScope.GridScrollbarOverlay(
                         val gain = scrollable / dragSpan
                         var acc = 0f
                         var lastNs = 0L
-                        while (true) {
-                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) {
-                                ch.consume()
-                                // 诊断：一次拖动里跳转/微移各多少次（对比两种模式看映射是否不同）
-                                break
-                            }
-                            val dy = ch.positionChange().y
-                            acc += dy
-                            ch.consume()
-                            val g2 = g
-                            if (scrollable > 0f && g2 != null) {
-                                // ---- 分档只看「网格滚动速度」= 手指位移 × 倍率 / 时间 ----
-                                val now = System.nanoTime()
-                                val dt = if (lastNs == 0L) 0.016f
-                                else ((now - lastNs) / 1_000_000_000.0).toFloat()
-                                    .coerceIn(0.001f, 0.1f)
-                                lastNs = now
-                                val gridSpeed = kotlin.math.abs(dy * gain) / dt   // px/s
-                                SbDiag.fingerSpeed = kotlin.math.abs(dy) / dt
-                                SbDiag.gain = gain
-                                SbDiag.gridSpeed = gridSpeed
-                                SbDiag.dtMs = dt * 1000f
-                                SbDiag.acc = acc
-                                SbDiag.span = scrollable
-                                SbDiag.events++
-                                val quantum = when {
-                                    gridSpeed < UiSpec.SB_SMOOTH_SPEED -> 0f   // 不量化 → 逐像素连续
-                                    gridSpeed < UiSpec.SB_MID_SPEED -> UiSpec.SB_MID_STEP
-                                    else -> UiSpec.SB_FAST_STEP
+                        try {
+                            while (true) {
+                                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) {
+                                    ch.consume()
+                                    // 诊断：一次拖动里跳转/微移各多少次（对比两种模式看映射是否不同）
+                                    break
                                 }
-                                val raw = (startPix + acc * gain).coerceIn(0f, scrollable)
-                                // 量化到 quantum 的整数倍：网格位置只落在这些格点上 → 一次跳一个粒度
-                                val target = if (quantum > 0f) {
-                                    (kotlin.math.round(raw / quantum) * quantum).coerceIn(0f, scrollable)
-                                } else raw
-                                SbDiag.quantum = quantum
+                                val dy = ch.positionChange().y
+                                acc += dy
+                                ch.consume()
+                                val g2 = g
+                                if (scrollable > 0f && g2 != null) {
+                                    // ---- 分档只看「网格滚动速度」= 手指位移 × 倍率 / 时间 ----
+                                    val now = System.nanoTime()
+                                    val dt = if (lastNs == 0L) 0.016f
+                                    else ((now - lastNs) / 1_000_000_000.0).toFloat()
+                                        .coerceIn(0.001f, 0.1f)
+                                    lastNs = now
+                                    val gridSpeed = kotlin.math.abs(dy * gain) / dt   // px/s
+                                    SbDiag.fingerSpeed = kotlin.math.abs(dy) / dt
+                                    SbDiag.gain = gain
+                                    SbDiag.gridSpeed = gridSpeed
+                                    SbDiag.dtMs = dt * 1000f
+                                    SbDiag.acc = acc
+                                    SbDiag.span = scrollable
+                                    SbDiag.events++
+                                    val quantum = when {
+                                        gridSpeed < UiSpec.SB_SMOOTH_SPEED -> 0f   // 不量化 → 逐像素连续
+                                        gridSpeed < UiSpec.SB_MID_SPEED -> UiSpec.SB_MID_STEP
+                                        else -> UiSpec.SB_FAST_STEP
+                                    }
+                                    val raw = (startPix + acc * gain).coerceIn(0f, scrollable)
+                                    // 量化到 quantum 的整数倍：网格位置只落在这些格点上 → 一次跳一个粒度
+                                    val target = if (quantum > 0f) {
+                                        (kotlin.math.round(raw / quantum) * quantum).coerceIn(0f, scrollable)
+                                    } else raw
+                                    SbDiag.quantum = quantum
 
-                                // 只写目标，真正的滚动交给下面按 vsync 逐帧追赶的循环
-                                targetPix.floatValue = target
+                                    // 只写目标，真正的滚动交给下面按 vsync 逐帧追赶的循环
+                                    targetPix.floatValue = target
+                                }
                             }
+                        } finally {
+                            targetPix.floatValue = -1f
+                            currentOnDragging(false)
                         }
-                        currentOnDragging(false)
                     }
                 }
         }
@@ -1351,7 +1382,7 @@ internal fun MainActivity.FilterBigButton(
         Box(
             modifier
                 .clip(RoundedCornerShape(UiSpec.ROUND_LARGE))
-                .background(if (selected) UiSpec.JPG_BADGE else MaterialTheme.colorScheme.surfaceVariant)
+                .background(if (selected) UiSpec.accentDeep(vm.darkModeOn) else MaterialTheme.colorScheme.surfaceVariant)
                 .clickable(onClick = onClick)
                 .padding(vertical = 14.dp),
             contentAlignment = Alignment.Center
@@ -1445,6 +1476,10 @@ internal fun MainActivity.DateField(
                         Modifier
                             .align(Alignment.Center)
                             .padding(start = 24.dp, end = 24.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { }
                             .then(
                                 glassBackdropModifier(
                                     shape = MaterialTheme.shapes.extraLarge,
@@ -1484,18 +1519,20 @@ internal fun MainActivity.DateField(
     }
 
 internal fun millisToKey(ms: Long): String {
+    // Material3 DatePicker 按 UTC 00:00:00 返回/接收选中日期毫秒值，必须用 ZoneOffset.UTC 换算，
+    // 否则在 UTC+8 等东时区会出现选中日期整体少一天的问题。
     val d = java.time.Instant.ofEpochMilli(ms)
-        .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        .atZone(java.time.ZoneOffset.UTC).toLocalDate()
     return "%04d%02d%02d".format(d.year, d.monthValue, d.dayOfMonth)
 }
 
-/** "YYYYMMDD" → DatePicker 毫秒（当天 0 点） */
+/** "YYYYMMDD" → DatePicker 毫秒（UTC 当天 0 点） */
 internal fun keyToMillis(key: String): Long? = try {
     java.time.LocalDate.of(
         key.substring(0, 4).toInt(),
         key.substring(4, 6).toInt(),
         key.substring(6, 8).toInt()
-    ).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    ).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
 } catch (_: Exception) {
     null
 }

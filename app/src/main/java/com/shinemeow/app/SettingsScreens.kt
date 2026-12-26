@@ -295,7 +295,7 @@ internal fun MainActivity.SettingsScreen(
                     onClick = {
                         when {
                             storage -> vm.exitUsbStorage()
-                            phase == "connected" -> vm.disconnect()
+                            phase == "connected" -> scope.launch(Dispatchers.IO) { vm.disconnect() }
                             else -> ensureLocalNetworkPermission {
                                 scope.launch {
                                     withContext(Dispatchers.IO) { vm.scanForCameras() }
@@ -995,6 +995,14 @@ internal fun MainActivity.SettingsScreen(
                         updateState is UpdateState.Working && (updateState as UpdateState.Working).canCancel -> {
                             ActionPill("查看进度") { UpdateManager.showProgress() }
                         }
+                        updateState is UpdateState.Working -> {
+                            ActionPill("处理中") { }
+                        }
+                        updateState is UpdateState.ReadyToInstall -> {
+                            ActionPill("立即安装") {
+                                UpdateManager.install((updateState as UpdateState.ReadyToInstall).manifest, ctx)
+                            }
+                        }
                         pendingUpdate != null && !updateBusy -> {
                             ActionPill("更新") { UpdateManager.openAvailable(pendingUpdate) }
                         }
@@ -1062,6 +1070,7 @@ internal fun MainActivity.SettingsScreen(
             is UpdateState.Available -> "发现新版本 ${state.manifest.versionName}"
             is UpdateState.Working -> if (state.phase == "正在下载") "下载中 ${state.progress}%" else state.phase
             is UpdateState.NeedsPermission -> "等待授权「安装未知应用」"
+            is UpdateState.ReadyToInstall -> "安装包已就绪，点击安装"
             is UpdateState.Installing -> "正在安装…"
             is UpdateState.Failed -> if (state.manifest == null) {
                 state.message.ifBlank { "检查失败，点此重试" }

@@ -44,9 +44,15 @@ object ApkVerifier {
         if (archive.longVersionCode != manifest.versionCode) {
             throw UpdateException("安装包版本与清单不一致，已中止安装")
         }
+        if (archive.versionName?.trim() != manifest.versionName) {
+            throw UpdateException("安装包版本名与清单不一致，已中止安装")
+        }
+        val archiveMinSdk = archive.applicationInfo?.minSdkVersion ?: 0
+        if (archiveMinSdk > Build.VERSION.SDK_INT) {
+            throw UpdateException("当前系统版本低于安装包最低要求，已中止安装")
+        }
 
-        val target = signerDigest(archive)
-        val self = runCatching {
+        val selfInfo = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getPackageInfo(
                     context.packageName,
@@ -56,20 +62,42 @@ object ApkVerifier {
                 @Suppress("DEPRECATION")
                 pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
             }
-        }.getOrNull().let { signerDigest(it) }
+        }.getOrNull() ?: throw UpdateException("无法读取已安装应用信息")
 
-        if (target == null || self == null || target != self) {
+        if (archive.longVersionCode <= selfInfo.longVersionCode) {
+            throw UpdateException("安装包版本不高于当前版本，已中止降级安装")
+        }
+
+        if (!isSignatureCompatible(archive, selfInfo)) {
             throw UpdateException("签名与已安装版本不一致，无法覆盖升级")
         }
     }
 
-    private fun signerDigest(info: PackageInfo?): String? {
-        val signers = info?.signingInfo?.apkContentsSigners ?: return null
-        val first = signers.firstOrNull() ?: return null
-        return MessageDigest.getInstance("SHA-256")
-            .digest(first.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    /** 完整签名摘要集合比对（多签名顺序无关），并兼容 APK Signature Scheme v3 密钥轮换 */
+    private fun isSignatureCompatible(archive: PackageInfo, selfInfo: PackageInfo): Boolean {
+        val targetSigning = archive.signingInfo ?: return false
+        val selfSigning = selfInfo.signingInfo ?: return false
+        val targetDigests = targetSigning.apkContentsSigners
+            ?.map { sha256Bytes(it.toByteArray()) }?.toSet().orEmpty()
+        val selfDigests = selfSigning.apkContentsSigners
+            ?.map { sha256Bytes(it.toByteArray()) }?.toSet().orEmpty()
+        if (targetDigests.isEmpty() || selfDigests.isEmpty()) return false
+        if (targetDigests == selfDigests) return true
+        if (!targetSigning.hasMultipleSigners() &&
+            !selfSigning.hasMultipleSigners() &&
+            targetSigning.hasPastSigningCertificates()
+        ) {
+            val history = targetSigning.signingCertificateHistory
+                ?.map { sha256Bytes(it.toByteArray()) }?.toSet().orEmpty()
+            return selfDigests.all { it in history }
+        }
+        return false
     }
+
+    private fun sha256Bytes(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
 
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")

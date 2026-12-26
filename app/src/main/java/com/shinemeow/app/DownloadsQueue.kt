@@ -288,7 +288,7 @@ internal fun MainActivity.DownloadsScreen(listState: LazyListState, onBack: () -
                 // （行按旧位置绘制 → 最后一行直接被挤出可视区，再滑回来，用户反馈"割裂"）。
                 // 现在空间由本行自己塌缩，后续行跟着布局往上走，天然连续。
                 LazyColumn(Modifier.fillMaxWidth(), state = listState) {
-                    items(vm.downloadQueue, key = { it.handle }) { item ->
+                    items(vm.downloadQueue, key = { it.uid }) { item ->
                         DismissibleQueueRow(item)
                     }
                 }
@@ -441,7 +441,7 @@ internal fun MainActivity.OverallCard(st: MainViewModel.QueueStats) {
                     }
                     else -> 0.0
                 }
-                v.roundToInt()
+                v.roundToInt().coerceIn(0, 100)
             }
         }
         PaceText("$pct%", tint)
@@ -707,10 +707,10 @@ internal fun MainActivity.QueueThumb(handle: Int) {
     @Composable
     internal fun MainActivity.DismissibleQueueRow(item: QueueItem) {
         val scope = rememberCoroutineScope()
-        // 拖动位移（px，正 = 向右）。普通 float 状态：只在 graphicsLayer 的绘制块里读
-        var drag by remember { mutableFloatStateOf(0f) }
-        // 退场进度 0..1：同时驱动 滑出位移 / 高度塌缩 / 淡出
-        var exit by remember { mutableFloatStateOf(0f) }
+        // 按 item 实例绑状态，避免同 handle 替换实例后滞留旧引用变 0dp 幽灵行
+        var drag by remember(item) { mutableFloatStateOf(0f) }
+        var exit by remember(item) { mutableFloatStateOf(0f) }
+        var animJob by remember(item) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         Box(
             Modifier
                 // 行高 = 行内容高 + 行间距（间距做进内边距，见调用处说明）
@@ -718,37 +718,52 @@ internal fun MainActivity.QueueThumb(handle: Int) {
                 // 塌缩时裁掉溢出的卡片（卡片用 requiredHeight 锁 60dp，被裁不被压扁）
                 .clipToBounds()
                 .graphicsLayer { alpha = 1f - exit }
-                .pointerInput(item.handle) {
-                    // 宽度直接取指针节点的布局尺寸（PointerInputScope.size），
-                    // 手势开始时取一次即可：行宽不会在拖动过程中变
-                    val max = size.width.toFloat()
+                .pointerInput(item) {
                     detectHorizontalDragGestures(
+                        onDragStart = {
+                            if (exit == 0f) animJob?.cancel()
+                        },
                         onHorizontalDrag = { change, dragAmount ->
                             if (exit > 0f) return@detectHorizontalDragGestures  // 退场中不再响应
+                            val max = size.width.toFloat().coerceAtLeast(1f)
                             change.consume()
                             drag = (drag + dragAmount).coerceIn(-max, max)
                         },
                         onDragEnd = {
+                            val max = size.width.toFloat()
                             if (max > 0f && exit == 0f && abs(drag) > max * UiSpec.QUEUE_DISMISS_RATIO) {
-                                // 滑出去的同时把行高收掉：空间与动画同步回收，不留洞
+                                // 过阈值若为活动项立即标取消；退场动画被关闭/滚出中断也在 finally 确保移除
+                                if (item.status.value == QStatus.RUNNING || item.status.value == QStatus.QUEUED) {
+                                    item.cancelRequested = true
+                                }
                                 val from = drag
                                 val to = if (from >= 0f) max * 1.05f else -max * 1.05f
-                                scope.launch {
-                                    animate(0f, 1f, animationSpec = tween(UiSpec.QUICK)) { p, _ ->
-                                        drag = from + (to - from) * p
-                                        exit = p
+                                animJob?.cancel()
+                                animJob = scope.launch {
+                                    try {
+                                        animate(0f, 1f, animationSpec = tween(UiSpec.QUICK)) { p, _ ->
+                                            drag = from + (to - from) * p
+                                            exit = p
+                                        }
+                                    } finally {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                                            vm.dismissDownload(item)
+                                        }
                                     }
-                                    vm.dismissDownload(item)   // 此时行高已 0，移除不再引起跳动
                                 }
-                            } else {
-                                scope.launch {
+                            } else if (exit == 0f) {
+                                animJob?.cancel()
+                                animJob = scope.launch {
                                     animate(drag, 0f, animationSpec = tween(UiSpec.QUICK)) { v, _ -> drag = v }
                                 }
                             }
                         },
                         onDragCancel = {
-                            scope.launch {
-                                animate(drag, 0f, animationSpec = tween(UiSpec.QUICK)) { v, _ -> drag = v }
+                            if (exit == 0f) {
+                                animJob?.cancel()
+                                animJob = scope.launch {
+                                    animate(drag, 0f, animationSpec = tween(UiSpec.QUICK)) { v, _ -> drag = v }
+                                }
                             }
                         }
                     )
@@ -815,6 +830,27 @@ internal fun MainActivity.DownloadStateSlot(
     ) {
         val st = qItem?.status?.value
         when {
+            // 活跃/失败队列态优先于「已下载」，保证重新下载时正常展示排队、实时进度条、取消与重试
+            qItem != null && st == QStatus.RUNNING -> PreviewRunningButton(qItem, modifier)
+            qItem != null && st == QStatus.QUEUED -> {
+                // 排队中：与下载中同款 40dp 胶囊
+                Box(
+                    modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (qItem.paused.value) "等待重连…" else "排队中…",
+                        color = if (qItem.paused.value) UiSpec.amber(vm.darkModeOn) else UiSpec.GREY_TEXT,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+            qItem != null && st == QStatus.FAILED -> Button(
+                onClick = { vm.retryDownload(qItem) }, modifier = modifier
+            ) { Text("下载失败") }
             // 已下载：实心绿胶囊 + ✓（未下载=主色实心胶囊），颜色与内容双重区分，实心底在照片背景上清晰
             downloaded || (qItem != null && st == QStatus.DONE) -> {
                 var confirmRedownload by remember { mutableStateOf(false) }
@@ -873,26 +909,6 @@ internal fun MainActivity.DownloadStateSlot(
                     )
                 }
             }
-            qItem != null && st == QStatus.RUNNING -> PreviewRunningButton(qItem, modifier)
-            qItem != null && st == QStatus.QUEUED -> {
-                // 排队中：与下载中同款 40dp 胶囊（旧实现是无高度的文字盒，Row 顶对齐下视觉偏上）
-                Box(
-                    modifier
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        if (qItem.paused.value) "等待重连…" else "排队中…",
-                        color = if (qItem.paused.value) UiSpec.amber(vm.darkModeOn) else UiSpec.GREY_TEXT,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-            qItem != null && st == QStatus.FAILED -> Button(
-                onClick = { vm.retryDownload(qItem) }, modifier = modifier
-            ) { Text("下载失败") }
             qItem != null && st == QStatus.CANCELED -> Button(
                 onClick = { vm.retryDownload(qItem) }, modifier = modifier
             ) { Text("重新下载") }

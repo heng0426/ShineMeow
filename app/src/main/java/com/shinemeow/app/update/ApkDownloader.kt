@@ -10,6 +10,7 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 
 /**
@@ -30,9 +31,12 @@ class ApkDownloader(private val context: Context) {
         val part = ApkInstaller.partApkFile(context)
         val meta = ApkInstaller.partMetaFile(context)
 
-        // 只清理无关的残留文件，保留当前目标对应的 .part 分片
+        // 清理无关残留及过期旧版本缓存包，避免旧 APK 占用空间触发误报不足
         val keepNames = setOf(target.name, part.name, meta.name)
         dir.listFiles()?.forEach { if (it.name !in keepNames) it.delete() }
+        if (target.isFile && target.length() != manifest.sizeBytes) {
+            target.delete()
+        }
 
         val expectedMeta = partMetaOf(manifest)
         val metaMatches = meta.isFile && runCatching { meta.readText(Charsets.UTF_8).trim() }.getOrNull() == expectedMeta
@@ -51,11 +55,14 @@ class ApkDownloader(private val context: Context) {
             throw UpdateException("存储空间不足，至少需要约 $needMb MB 可用空间")
         }
 
+        val allowedMirrorHosts = UpdateHttp.extractAllowedHosts(
+            UpdateConfig.MANIFEST_MIRRORS + manifest.mirrors
+        )
         var lastError: Throwable? = null
         for (url in manifest.downloadUrls()) {
             try {
                 AppLog.i("Update", "开始下载 APK offset=$resumeOffset size=${manifest.sizeBytes} url=$url")
-                downloadOne(url, target, part, meta, expectedMeta, manifest.sizeBytes, onProgress)
+                downloadOne(url, target, part, meta, expectedMeta, manifest.sizeBytes, allowedMirrorHosts, onProgress)
                 AppLog.i("Update", "APK 下载完成 size=${target.length()}")
                 return@withContext target
             } catch (ce: CancellationException) {
@@ -80,6 +87,7 @@ class ApkDownloader(private val context: Context) {
         meta: File,
         expectedMeta: String,
         expectedSize: Long,
+        extraAllowedHosts: Set<String>,
         onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit,
         allowRangeResetRetry: Boolean = true,
     ) {
@@ -104,6 +112,7 @@ class ApkDownloader(private val context: Context) {
                 connectTimeoutMs = 8_000,
                 readTimeoutMs = 30_000,
                 headers = headers,
+                extraAllowedHosts = extraAllowedHosts,
             )
         } catch (e: UpdateException) {
             throw e
@@ -117,12 +126,16 @@ class ApkDownloader(private val context: Context) {
             throw UpdateException(msg, e)
         }
 
+        val cancelHandle = coroutineContext.job.invokeOnCompletion { cause ->
+            if (cause != null) runCatching { connection.disconnect() }
+        }
         try {
             val code = connection.responseCode
             if (code == 416 && resumeOffset > 0L && allowRangeResetRetry) {
                 clearPart(part, meta)
+                cancelHandle.dispose()
                 connection.disconnect()
-                downloadOne(url, target, part, meta, expectedMeta, expectedSize, onProgress, allowRangeResetRetry = false)
+                downloadOne(url, target, part, meta, expectedMeta, expectedSize, extraAllowedHosts, onProgress, allowRangeResetRetry = false)
                 return
             }
             if (code == 403 && url.contains("api.github.com")) {
@@ -131,18 +144,23 @@ class ApkDownloader(private val context: Context) {
             if (code !in 200..299) throw UpdateException("下载失败（HTTP $code）")
 
             val append = if (code == 206 && resumeOffset > 0L) {
-                if (isValidContentRange(connection.getHeaderField("Content-Range"), resumeOffset)) {
+                if (isValidContentRange(connection.getHeaderField("Content-Range"), resumeOffset, expectedSize)) {
                     true
                 } else {
                     if (allowRangeResetRetry) {
                         clearPart(part, meta)
+                        cancelHandle.dispose()
                         connection.disconnect()
-                        downloadOne(url, target, part, meta, expectedMeta, expectedSize, onProgress, allowRangeResetRetry = false)
+                        downloadOne(url, target, part, meta, expectedMeta, expectedSize, extraAllowedHosts, onProgress, allowRangeResetRetry = false)
                         return
                     }
                     throw UpdateException("断点续传响应异常，请重试")
                 }
             } else {
+                val contentLen = connection.contentLengthLong
+                if (contentLen > 0L && contentLen != expectedSize) {
+                    throw UpdateException("安装包大小与清单不一致，已中止下载")
+                }
                 false
             }
 
@@ -201,6 +219,7 @@ class ApkDownloader(private val context: Context) {
             coroutineContext.ensureActive()
             throw UpdateException("下载中断，请检查网络", e)
         } finally {
+            cancelHandle.dispose()
             connection.disconnect()
         }
     }
@@ -214,15 +233,35 @@ class ApkDownloader(private val context: Context) {
         internal fun partMetaOf(manifest: UpdateManifest): String =
             "${manifest.sha256}:${manifest.sizeBytes}"
 
-        internal fun requiredSpaceBytes(expectedSize: Long, resumeOffset: Long): Long =
-            (expectedSize - resumeOffset).coerceAtLeast(0L) + UpdateConfig.EXTRA_SPACE_BUFFER_BYTES
+        internal fun requiredSpaceBytes(expectedSize: Long, resumeOffset: Long): Long {
+            val remaining = (expectedSize - resumeOffset).coerceAtLeast(0L)
+            return if (remaining > Long.MAX_VALUE - UpdateConfig.EXTRA_SPACE_BUFFER_BYTES) {
+                Long.MAX_VALUE
+            } else {
+                remaining + UpdateConfig.EXTRA_SPACE_BUFFER_BYTES
+            }
+        }
 
-        internal fun isValidContentRange(header: String?, expectedStart: Long): Boolean {
+        internal fun isValidContentRange(
+            header: String?,
+            expectedStart: Long,
+            expectedSize: Long = -1L,
+        ): Boolean {
             if (header.isNullOrBlank()) return false
             val match = Regex("""^bytes\s+(\d+)-(\d+)/(\d+|\*)$""", RegexOption.IGNORE_CASE)
                 .matchEntire(header.trim()) ?: return false
             val start = match.groupValues[1].toLongOrNull() ?: return false
-            return start == expectedStart
+            val end = match.groupValues[2].toLongOrNull() ?: return false
+            if (start != expectedStart || end < start) return false
+            if (expectedSize > 0L) {
+                if (end != expectedSize - 1L) return false
+                val totalRaw = match.groupValues[3]
+                if (totalRaw != "*") {
+                    val total = totalRaw.toLongOrNull() ?: return false
+                    if (total != expectedSize) return false
+                }
+            }
+            return true
         }
     }
 }

@@ -6,7 +6,11 @@ import com.shinemeow.app.AppLog
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -44,15 +48,17 @@ object UpdateChecker {
                 }
                 if (manifest == null) {
                     AppLog.i("Update", "在线仓库暂无发布版本（404），视为已是最新 channel=$channel")
-                    onChannelSuccess(channel)
                     return@withContext null
                 }
                 AppLog.i("Update", "清单拉取成功 channel=$channel ver=${manifest.versionName}(${manifest.versionCode})")
                 onChannelSuccess(channel)
                 return@withContext manifest
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: NoReleasePublishedException) {
                 AppLog.i("Update", "直连通道返回 404，继续核验 API 通道 channel=$channel")
             } catch (t: Throwable) {
+                coroutineContext.ensureActive()
                 sawNon404Error = true
                 AppLog.w("Update", "清单通道失败 channel=$channel: ${t.message}")
                 lastError = t
@@ -74,15 +80,19 @@ object UpdateChecker {
             listOf(UpdateStore.CHANNEL_DIRECT, UpdateStore.CHANNEL_API)
         }
 
-    private fun fetchDirect(context: Context?): UpdateManifest {
+    private suspend fun fetchDirect(context: Context?): UpdateManifest {
         var lastError: Throwable? = null
         var sawNon404 = false
+        val mirrorHosts = UpdateHttp.extractAllowedHosts(UpdateConfig.MANIFEST_MIRRORS)
         for (url in listOf(UpdateConfig.MANIFEST_URL) + UpdateConfig.MANIFEST_MIRRORS) {
             try {
-                return UpdateManifest.parse(readText(context, url, "application/json"))
+                return UpdateManifest.parse(readText(context, url, "application/json", mirrorHosts))
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: NoReleasePublishedException) {
                 lastError = e
             } catch (t: Throwable) {
+                coroutineContext.ensureActive()
                 sawNon404 = true
                 lastError = t
             }
@@ -94,7 +104,7 @@ object UpdateChecker {
             ?: UpdateException(lastError?.message ?: "检查更新失败，请稍后重试", lastError)
     }
 
-    private fun fetchViaApi(context: Context?): UpdateManifest? {
+    private suspend fun fetchViaApi(context: Context?): UpdateManifest? {
         val releaseJson = try {
             readText(context, UpdateConfig.API_LATEST, "application/vnd.github+json")
         } catch (_: NoReleasePublishedException) {
@@ -147,7 +157,12 @@ object UpdateChecker {
         return out.toByteArray().toString(Charsets.UTF_8)
     }
 
-    private fun readText(context: Context?, url: String, accept: String): String {
+    private suspend fun readText(
+        context: Context?,
+        url: String,
+        accept: String,
+        extraAllowedHosts: Set<String> = emptySet(),
+    ): String {
         val connection = try {
             UpdateHttp.openGet(
                 context = context,
@@ -159,16 +174,21 @@ object UpdateChecker {
                     "Cache-Control" to "no-cache",
                     "User-Agent" to "${UpdateConfig.USER_AGENT}/${Build.VERSION.SDK_INT}",
                 ),
+                extraAllowedHosts = extraAllowedHosts,
             )
         } catch (e: UpdateException) {
             throw e
         } catch (e: IOException) {
+            coroutineContext.ensureActive()
             val msg = if (context != null && UpdateHttp.isBoundToUnvalidatedCameraNet(context)) {
                 "当前无法访问外网（可能正连着相机 Wi-Fi），请切换网络后重试"
             } else {
                 "网络不可用，请检查连接"
             }
             throw UpdateException(msg, e)
+        }
+        val cancelHandle = coroutineContext.job.invokeOnCompletion { cause ->
+            if (cause != null) runCatching { connection.disconnect() }
         }
         try {
             val code = connection.responseCode
@@ -184,13 +204,17 @@ object UpdateChecker {
             return connection.inputStream.use { input ->
                 readBoundedUtf8(input, MAX_MANIFEST_BYTES)
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: NoReleasePublishedException) {
             throw e
         } catch (e: UpdateException) {
             throw e
         } catch (e: IOException) {
+            coroutineContext.ensureActive()
             throw UpdateException("网络不可用，请检查连接", e)
         } finally {
+            cancelHandle.dispose()
             connection.disconnect()
         }
     }

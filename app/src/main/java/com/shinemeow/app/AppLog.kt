@@ -9,7 +9,6 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -52,12 +51,12 @@ object AppLog {
 
     private val lock = Any()
     private val ring = ArrayDeque<String>(MAX_LINES)
-    private val fileFmt = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
-    /* 时间戳自己拼：SimpleDateFormat 单次 format ~5-15µs 且要加锁，
-     * 在"每条日志都要打时间戳"的热路径上不能接受（实测占了调用方成本的一大半）。
-     * 这里只用整数运算 + 按天缓存日期前缀。 */
-    @Volatile private var dayKey = Long.MIN_VALUE
-    @Volatile private var dayStr = ""
+    private val fileFmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
+    private fun nowFileStamp(): String = java.time.LocalDateTime.now().format(fileFmt)
+
+    private class DayCache(val epochDay: Long, val text: String)
+    /* 不可变对象一次发布：彻底避免 dayKey 先于 dayStr 更新导致跨零点并发读错日期 */
+    @Volatile private var dayCache = DayCache(Long.MIN_VALUE, "")
     private val tz = java.util.TimeZone.getDefault()
 
     /* ---------- 异步落盘（2026-10-23：不能让日志拖慢主线程） ----------
@@ -77,7 +76,7 @@ object AppLog {
     )
 
     private val queue = java.util.concurrent.LinkedBlockingQueue<Entry>(QUEUE_CAP)
-    @Volatile private var dropped = 0L
+    private val dropped = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var writing = false
     /** 最近一次 log() 调用耗时（微秒），用于自检"日志本身贵不贵" */
     @Volatile private var lastCostUs = 0L
@@ -133,7 +132,7 @@ object AppLog {
             if (inited) return
             inited = true
             appCtx = ctx.applicationContext
-            sessionTag = fileFmt.format(Date())
+            sessionTag = nowFileStamp()
             openSessionFileLocked()
             startWriter()
             installCrashHandler()
@@ -213,7 +212,7 @@ object AppLog {
                 while (ring.size > MAX_LINES) ring.removeFirst()
             }
         }
-        if (!queue.offer(Entry(line, level, tag, msg, tr, toFile))) dropped++
+        if (!queue.offer(Entry(line, level, tag, msg, tr, toFile))) dropped.incrementAndGet()
         lastCostUs = (System.nanoTime() - t0) / 1000
     }
 
@@ -253,6 +252,7 @@ object AppLog {
                 } catch (_: InterruptedException) {
                     return@Thread
                 } catch (_: Throwable) {
+                    try { out?.close() } catch (_: Throwable) {}
                     out = null
                 }
             }
@@ -272,17 +272,19 @@ object AppLog {
         }
     }
 
-    /** 文件超限：改名为 -2.log 保留现场，之后继续写原文件名（每个会话最多滚一次） */
+    /** 文件超限：轮转覆盖 -2.log 后继续写原文件名（单会话封顶 2×MAX_FILE_BYTES，避免无限占盘） */
     private fun rotateIfNeeded(w: BufferedWriter) {
         val f = sessionFile ?: return
         if (f.length() <= MAX_FILE_BYTES) return
         val roll = File(f.parentFile, f.name.removeSuffix(".log") + "-2.log")
-        if (roll.exists()) return
         try {
             w.flush(); w.close()
+            if (roll.exists()) roll.delete()
             out = if (f.renameTo(roll)) {
                 BufferedWriter(OutputStreamWriter(FileOutputStream(f, true), "UTF-8"), 8 * 1024)
-            } else null
+            } else {
+                BufferedWriter(OutputStreamWriter(FileOutputStream(f, false), "UTF-8"), 8 * 1024)
+            }
         } catch (_: Throwable) {
             out = null
         }
@@ -303,25 +305,25 @@ object AppLog {
 
     /** 自检用：队列/丢弃/单次调用耗时 */
     fun stats(): String =
-        "队列=${queue.size}/$QUEUE_CAP 丢弃=$dropped 写日志=${if (out != null) "在" else "停"} 单次=${lastCostUs}us"
+        "队列=${queue.size}/$QUEUE_CAP 丢弃=${dropped.get()} 写日志=${if (out != null) "在" else "停"} 单次=${lastCostUs}us"
 
-    /** `yyyy-MM-dd HH:mm:ss.SSS`：纯整数拼装，日期前缀按天缓存。
-     *  比 SimpleDateFormat 快一个数量级（不是热路径也能省则省 —— 这条在每条日志上都跑）。 */
+    /** `yyyy-MM-dd HH:mm:ss.SSS`：纯整数拼装，日期前缀按天不可变发布缓存。 */
     private fun fmtTime(now: Long): String {
         val local = now + tz.getOffset(now)
         val sec = Math.floorDiv(local, 1000L)
         val epochDay = Math.floorDiv(sec, 86_400L)
-        if (epochDay != dayKey) {
-            dayKey = epochDay
-            dayStr = java.time.LocalDate.ofEpochDay(epochDay).toString()
+        var dc = dayCache
+        if (dc.epochDay != epochDay) {
+            dc = DayCache(epochDay, java.time.LocalDate.ofEpochDay(epochDay).toString())
+            dayCache = dc
         }
         val sod = sec - epochDay * 86_400L
         val h = sod / 3600
         val m = (sod % 3600) / 60
         val s = sod % 60
-        val ms = local % 1000L
+        val ms = Math.floorMod(local, 1000L)
         val sb = StringBuilder(23)
-        sb.append(dayStr).append(' ')
+        sb.append(dc.text).append(' ')
         p2(sb, h.toInt()); sb.append(':')
         p2(sb, m.toInt()); sb.append(':')
         p2(sb, s.toInt()); sb.append('.')
@@ -350,7 +352,7 @@ object AppLog {
                 e("CRASH", "未捕获异常 thread=${t.name} type=${ex.javaClass.name} msg=${ex.message}\n$st")
                 // 进程马上要死：先把队列逼空（最多等 300ms），崩溃前的日志才进得了 app.log
                 flushSync(300)
-                val f = File(crashDir(), "crash-${fileFmt.format(Date())}.txt")
+                val f = File(crashDir(), "crash-${nowFileStamp()}.txt")
                 f.writeText(buildString {
                     appendLine(deviceHeader())
                     appendLine("thread=${t.name}")
@@ -360,6 +362,10 @@ object AppLog {
                     appendLine("---- 异常栈 ----")
                     appendLine(st)
                 })
+                crashDir().listFiles { cf -> cf.name.startsWith("crash-") }
+                    ?.sortedByDescending { it.name }
+                    ?.drop(10)
+                    ?.forEach { it.delete() }
             } catch (_: Throwable) {
             }
             prev?.uncaughtException(t, ex)
@@ -379,18 +385,28 @@ object AppLog {
         h.post(ticker)
         Thread({
             var lastReport = 0L
+            var prevWake = SystemClock.uptimeMillis()
             while (true) {
                 try {
                     Thread.sleep(1000)
                 } catch (_: InterruptedException) {
                     return@Thread
                 }
-                val gap = SystemClock.uptimeMillis() - beat.get()
                 val now = SystemClock.uptimeMillis()
+                // 进程被系统冻结（Android 12+ Cached App Freezer）后解冻：sleep(1000) 实际跨度远超 2.5s，
+                // 属于整进程冻结而非主线程单独阻塞，刷新心跳避免误报假 ANR。
+                if (now - prevWake > WATCHDOG_GAP_MS) {
+                    beat.set(now)
+                    prevWake = now
+                    continue
+                }
+                prevWake = now
+                val gap = now - beat.get()
                 if (gap > WATCHDOG_GAP_MS && now - lastReport > 5000) {
                     lastReport = now
-                    val main = Thread.getAllStackTraces().entries
-                        .firstOrNull { it.key.name == "main" }?.value
+                    val main = try {
+                        Looper.getMainLooper().thread.stackTrace
+                    } catch (_: Throwable) { null }
                     val frames = main?.take(20)?.joinToString("\n") { "at $it" } ?: "(取不到主线程栈)"
                     w("ANR", "主线程 ${gap}ms 无心跳\n$frames")
                 }
@@ -441,7 +457,12 @@ object AppLog {
     fun export(ctx: Context): File? {
         init(ctx)
         val outDir = File(ctx.cacheDir, "logs").apply { mkdirs() }
-        val zip = File(outDir, "shinemeow-log-${fileFmt.format(Date())}.zip")
+        // 清理过旧的导出 zip，只保留最近 2 份
+        outDir.listFiles { f -> f.name.startsWith("shinemeow-log-") && f.name.endsWith(".zip") }
+            ?.sortedByDescending { it.name }
+            ?.drop(2)
+            ?.forEach { it.delete() }
+        val zip = File(outDir, "shinemeow-log-${nowFileStamp()}.zip")
         try {
             flushSync(600)   // 先把队列里待写的日志落盘，否则包里会少最后几十行
             ZipOutputStream(FileOutputStream(zip).buffered()).use { zos ->
@@ -487,19 +508,36 @@ object AppLog {
                         android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
                         "Download/ShineMeow日志"
                     )
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val uri = ctx.contentResolver.insert(
                     android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
                 ) ?: return null
-                ctx.contentResolver.openOutputStream(uri)?.use { o ->
-                    zip.inputStream().use { it.copyTo(o) }
+                try {
+                    val outStream = ctx.contentResolver.openOutputStream(uri)
+                        ?: throw java.io.IOException("无法打开日志输出流")
+                    outStream.use { o -> zip.inputStream().use { it.copyTo(o) } }
+                    val updated = ctx.contentResolver.update(
+                        uri,
+                        android.content.ContentValues().apply {
+                            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                        },
+                        null, null
+                    )
+                    if (updated <= 0) throw java.io.IOException("解除日志 pending 失败")
+                } catch (t: Throwable) {
+                    runCatching { ctx.contentResolver.delete(uri, null, null) }
+                    throw t
+                } finally {
+                    zip.delete()
                 }
-                i("LOG", "日志已保存到 下载/ShineMeow日志/${zip.name}（${zip.length() / 1024}KB）")
+                i("LOG", "日志已保存到 下载/ShineMeow日志/${zip.name}")
                 "下载/ShineMeow日志/${zip.name}"
             } else {
                 val dir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "logs").apply { mkdirs() }
                 val dst = File(dir, zip.name)
                 zip.copyTo(dst, overwrite = true)
+                zip.delete()
                 i("LOG", "日志已保存到 ${dst.absolutePath}（${dst.length() / 1024}KB）")
                 dst.absolutePath
             }

@@ -141,22 +141,49 @@ class UsbPtpSession(
     fun openSession() {
         val conn = usbManager.openDevice(device)
             ?: throw IllegalStateException("openDevice 失败")
-        val iface = (0 until device.interfaceCount)
-            .map { device.getInterface(it) }
-            .firstOrNull { it.endpointCount >= 2 }
-            ?: throw IllegalStateException("未找到 PTP 接口").also { conn.close() }
+        val allIfaces = (0 until device.interfaceCount).map { device.getInterface(it) }
+        fun endpointsOf(iface: UsbInterface): Pair<UsbEndpoint, UsbEndpoint>? {
+            val eps = (0 until iface.endpointCount).map { iface.getEndpoint(it) }
+            val out = eps.firstOrNull {
+                it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK
+            } ?: return null
+            val din = eps.firstOrNull {
+                it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK
+            } ?: return null
+            return out to din
+        }
+        val picked = allIfaces
+            .filter { it.interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE }
+            .firstNotNullOfOrNull { iface -> endpointsOf(iface)?.let { iface to it } }
+            ?: allIfaces.firstNotNullOfOrNull { iface -> endpointsOf(iface)?.let { iface to it } }
+            ?: throw IllegalStateException("未找到含 bulk IN/OUT 端点的 PTP 接口").also { conn.close() }
+        val iface = picked.first
+        val (out, din) = picked.second
 
-        val eps = (0 until iface.endpointCount).map { iface.getEndpoint(it) }
-        val out = eps.firstOrNull { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
-            ?: throw IllegalStateException("无 bulk OUT 端点").also { conn.close() }
-        val din = eps.firstOrNull { it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
-            ?: throw IllegalStateException("无 bulk IN 端点").also { conn.close() }
-
+        if (!conn.claimInterface(iface, true)) {
+            conn.close()
+            throw IllegalStateException("claimInterface 失败")
+        }
         connection = conn
         usbIf = iface
         epOut = out
         epIn = din
-        conn.claimInterface(iface, true)
+        txid = 0
+        partialMode = 0
+        partialLimit = 0x8000
+        partialLimitCapped = false
+        lvUseEx = null
+        infoFailDetail = ""
+
+        fun cleanupFailedOpen() {
+            try { conn.releaseInterface(iface) } catch (_: Throwable) {}
+            try { conn.close() } catch (_: Throwable) {}
+            connection = null
+            usbIf = null
+            epOut = null
+            epIn = null
+            open = false
+        }
 
         // 机型显示名：PID 档案命中 → 档案名（比 productName "NIKON DSC Z 6_2" 干净）；
         // 未收录尼康 → 「未知尼康 (0xXXXX)」标注（宽容连接，见 NikonRegistry）
@@ -175,13 +202,6 @@ class UsbPtpSession(
             "knownPid" to (NikonRegistry.profileFor(device.productId) != null)
         )
 
-        // OpenSession 三段自愈（解决"杀进程重开一直转圈"）：
-        //  ① 直接开（正常路径）
-        //  ② SessionAlreadyOpen → Close 再开（尼康偶发）
-        //  ③ 仍失败/传输异常 → **USB 级 Reset（0x66 class request，强制相机清
-        //     会话与端点状态）** → 600ms 后再开。典型场景 = 上个进程被划掉时没有
-        //     CloseSession，相机端会话残留、bulk 端点不响应（ZENCHE
-        //     openSessionWithRecovery 的同款手法，PtpCamera §2.3.3）。
         fun openAttempt(): Resp? = try {
             transaction(OP_OPEN_SESSION, intArrayOf(1))
         } catch (t: Throwable) {
@@ -190,7 +210,9 @@ class UsbPtpSession(
         }
         var resp: Resp? = openAttempt()
         if (resp?.code == RESP_SESSION_ALREADY_OPEN) {
-            transaction(OP_CLOSE_SESSION)
+            try { transaction(OP_CLOSE_SESSION) } catch (t: Throwable) {
+                AppLog.w("UsbPtp", "CloseSession 异常（将走 USB Reset）: $t")
+            }
             resp = openAttempt()
         }
         if (resp?.code != RESP_OK) {
@@ -200,7 +222,7 @@ class UsbPtpSession(
             resp = openAttempt()
         }
         if (resp == null || resp.code != RESP_OK) {
-            conn.close()
+            cleanupFailedOpen()
             throw IllegalStateException(
                 "OpenSession 失败: " + (resp?.let { "0x${(it.code and 0xFFFF).toString(16)}" } ?: "传输超时")
             )
@@ -260,21 +282,24 @@ class UsbPtpSession(
      *  输出与 nativeListNative 同格式 "句柄:YYYYMMDD-HHMMSS:类型|..."；
      *  失败/为空时 lastDiag 携带完整诊断。 */
     fun enumerate(): String? {
+        infoFailDetail = ""
         val diag = StringBuilder()
         try {
             // ① GetStorageIDs：相机暴露了几个存储
             val stor = transaction(OP_GET_STORAGE_IDS)
             val storIds = parseUint32Array(stor.data) ?: intArrayOf()
             diag.append("存储=[${storIds.joinToString(",") { it.toString() }}](code=0x${(stor.code and 0xFFFF).toString(16)}) ")
-            // ② 0x9434 时间戳表：[长度][数量][句柄+0+时间+日期]×N（每条 16 字节）
+            // ② 0x9434 时间戳表：[长度][数量][句柄+0+时间+日期]×N（每条 16 字节，上限 65536 受包长约束）
             val stampTable = HashMap<Int, String>()
             for (sid in storIds) {
                 val r = transaction(OP_NIKON_OBJ_TABLE, intArrayOf(sid, 0, 0))
                 if (r.code != RESP_OK || r.data.size < 8) continue
                 val bb = ByteBuffer.wrap(r.data).order(ByteOrder.LITTLE_ENDIAN)
                 bb.int                                           // 长度
-                val cnt = bb.int
-                repeat(minOf(cnt, 4096)) {
+                val rawCnt = bb.int
+                val maxByLen = (r.data.size - 8) / 16
+                val cnt = if (rawCnt < 0) 0 else minOf(rawCnt, minOf(65536, maxByLen))
+                repeat(cnt) {
                     if (bb.position() + 16 > r.data.size) return@repeat
                     val h = bb.int; bb.int                       // 句柄 + 保留字段
                     val t1 = bb.int; val t2 = bb.int
@@ -397,22 +422,24 @@ class UsbPtpSession(
         -1L
     }
 
-    /** 带管道自愈的操作包装：一次传输异常（超时/错位）会让 USB 管道残留数据而死掉
-     *  （后续全部 w=-1），此时重建会话（closeDevice→openDevice→OpenSession）并重试一次。 */
+    /** 带管道自愈的操作包装：仅当 USB 底层传输异常抛出 IllegalStateException 时重建会话并重试一次；
+     *  相机正常返回非 0x2001 拒绝码（op 正常返回 null）绝不拆会话，避免触发会话重建风暴。 */
     private val recoveryLock = Object()
 
     private fun <T> withRecovery(op: () -> T?): T? {
-        val first = try { op() } catch (t: IllegalStateException) {
+        try {
+            return op()
+        } catch (t: IllegalStateException) {
             AppLog.w("UsbPtp", "操作异常（将尝试重建会话）: ${t.message}")
-            null
         }
-        if (first != null) return first
         if (!open) return null
         synchronized(recoveryLock) {
             // 双检：别的线程可能刚重建完并恢复了管道
             if (!open) return null
-            val second = try { op() } catch (t: IllegalStateException) { null }
-            if (second != null) return second
+            try {
+                return op()
+            } catch (_: IllegalStateException) {
+            }
             return try {
                 close()                    // 旧管道丢弃
                 openSession()              // 重建（txid 重置、端点重取）
@@ -431,8 +458,12 @@ class UsbPtpSession(
     /** 整对象一次事务读取（0x1009 GetObject）：onProgress 在每个 bulk 轮后回调已填字节数，
      *  供整文件传输模式显示真实进度（单 PTP 事务，比 1MB 分段的 0x101B 往返更快）。 */
     fun getObject(handle: Int, onProgress: (Long) -> Unit): ByteArray? = withRecovery {
+        getObjectInner(handle, onProgress)
+    }
+
+    private fun getObjectInner(handle: Int, onProgress: (Long) -> Unit = {}): ByteArray? {
         val resp = transaction(OP_GET_OBJECT, intArrayOf(handle), onProgress)
-        if (resp.code != RESP_OK) {
+        return if (resp.code != RESP_OK) {
             val msg = "整读($handle)=0x${(resp.code and 0xFFFF).toString(16)}"
             AppLog.w("UsbPtp", msg)
             synchronized(lastDiagLock) { lastDiag = (msg + " | " + lastDiag).take(300) }
@@ -655,13 +686,9 @@ class UsbPtpSession(
      *  → 标准 0x1014 GetDevicePropDesc **1 参**调用（此前 0x2006 是误带 3 参
      *  GetPartialObject 签名所致）；失败再试尼康专有 0x101B。null = 查询失败。 */
     fun getDevicePropDesc(prop: Int): ByteArray? = withRecovery {
-        val r1 = try {
-            transaction(OP_GET_DEV_PROP_DESC_STD, intArrayOf(prop))
-        } catch (t: Throwable) { null }
-        if (r1 != null && r1.code == RESP_OK) return@withRecovery r1.data
-        val r2 = try {
-            transaction(OP_NIKON_PROP_DESC, intArrayOf(prop))
-        } catch (t: Throwable) { return@withRecovery null }
+        val r1 = transaction(OP_GET_DEV_PROP_DESC_STD, intArrayOf(prop))
+        if (r1.code == RESP_OK) return@withRecovery r1.data
+        val r2 = transaction(OP_NIKON_PROP_DESC, intArrayOf(prop))
         if (r2.code == RESP_OK) r2.data else null
     }
 
@@ -681,7 +708,7 @@ class UsbPtpSession(
             return@withRecovery null
         }
         AppLog.i("UsbPtp", "StorageIDs: " + ids.joinToString(" ") { "0x%08x".format(it) })
-        var cap = 0L; var free = 0L; var img = 0L; var label = ""; var hit = 0
+        var cap = 0L; var free = 0L; var img = 0L; var hasValidImg = false; var label = ""; var hit = 0
         for (sid in ids) {
             val r = transaction(OP_GET_STORAGE_INFO, intArrayOf(sid))
             if (r.code != RESP_OK || r.data.size < 26) {
@@ -695,13 +722,16 @@ class UsbPtpSession(
             }
             val si = parseStorageInfo(r.data) ?: continue
             cap += si.capacity; free += si.free
-            img += si.freeImages.coerceAtLeast(0)
+            if (si.freeImages >= 0L) {
+                img += si.freeImages
+                hasValidImg = true
+            }
             if (label.isEmpty()) label = si.label
             hit++
             AppLog.i("UsbPtp", "GetStorageInfo(sid=0x%08x) ok cap=%d free=%d".format(sid, si.capacity, si.free))
         }
         if (hit == 0) return@withRecovery null
-        CamStorageInfo(cap, free, img, label)
+        CamStorageInfo(cap, free, if (hasValidImg) img else -1L, label)
     }
 
     /** 对象写保护预检（GetObjectInfo.ProtectionStatus）：删除前弹窗标注受保护张数。
@@ -719,40 +749,34 @@ class UsbPtpSession(
         bb.position(6)
         val capacity = bb.long
         val free = bb.long
-        val freeImages = bb.int.toLong() and 0xFFFFFFFFL
+        val rawImages = bb.int.toLong() and 0xFFFFFFFFL
+        val freeImages = if (rawImages == 0xFFFFFFFFL) -1L else rawImages
         val label = pstr(bb) ?: ""
         return CamStorageInfo(capacity, free, freeImages, label)
     }
 
     /** GetPartialObject 偏移读：与 nativePreviewNative(handle, offset, maxLen) 等价。
-     *  双通道自适应：标准 0x1014（maxBytes u16 陷阱→clamp 32KB）失败自动切换
-     *  MTP 扩展 0x95C1 GetPartialObject64（64 位 offset/length），并锁定成功通道。 */
+     *  双通道自适应：0x101B（32 位偏移）在 >=4GB 时自动跳至 0x95C1 GetPartialObject64。 */
     fun partialRead(handle: Int, offset: Long, maxLen: Int): ByteArray? = withRecovery { partialReadInner(handle, offset, maxLen) }
 
     private fun partialReadInner(handle: Int, offset: Long, maxLen: Int): ByteArray? {
-        // ① 已锁定 0x95C1（MTP 64 位）
-        if (partialMode == 2) return partialRead64(handle, offset, maxLen)
-        // ② 尼康专有 0x101B GetPartialObject（操作码字典实证；标准 0x1014 在尼康 USB 上
-        //    被 0x2006 拒绝——它被固件解释为别的操作）。
-        //    单次块大小自适应：满块成功翻倍升档（1MB 封顶）减少事务次数；0x2006 降档。
+        if (offset < 0L || maxLen <= 0) return null
+        // ① 已锁定 0x95C1（MTP 64 位）或偏移超过 32 位上限
+        if (partialMode == 2 || offset > 0xFFFFFFFFL) return partialRead64(handle, offset, maxLen)
+        // ② 尼康专有 0x101B GetPartialObject（传输异常向上冒泡由单层 withRecovery 恢复）
         var n = minOf(maxLen, partialLimit)
         var attempts = 0
         while (true) {
             attempts++
-            val resp = try {
-                transaction(OP_NIKON_GET_PARTIAL, intArrayOf(handle, offset.toInt(), n))
-            } catch (t: Throwable) {
-                AppLog.w("UsbPtp", "0x101B 异常: $t")
-                null
-            }
-            if (resp != null && resp.code == RESP_OK) {
+            val resp = transaction(OP_NIKON_GET_PARTIAL, intArrayOf(handle, offset.toInt(), n))
+            if (resp.code == RESP_OK) {
                 partialMode = 1
                 if (n >= partialLimit && !partialLimitCapped && partialLimit < PARTIAL_LIMIT_MAX) {
                     partialLimit = minOf(PARTIAL_LIMIT_MAX, partialLimit * 2)   // 升档试探
                 }
                 return resp.data
             }
-            val code = resp?.code ?: -1
+            val code = resp.code
             if (code == 0x2006 && attempts <= 4 && partialLimit > 0x4000) {
                 // 参数无效 → 单次上限减半（16KB 封底），并封顶不再升档
                 partialLimit = maxOf(0x4000, partialLimit / 2)
@@ -769,40 +793,53 @@ class UsbPtpSession(
             partialMode = 2
             return r64
         }
-        // ④ 终极兜底：整对象下载 + 内存截取（仅 0x101B/0x95C1 均失败时；慢但可用）
-        val full = getObject(handle) ?: return null
-        val start = offset.toInt().coerceIn(0, full.size)
-        val end = minOf(offset.toInt() + maxLen, full.size)
-        if (start >= end) return ByteArray(0)
-        return full.copyOfRange(start, end)
+        // ④ 终极兜底：整对象下载 + 内存截取（走 getObjectInner 避免嵌套 withRecovery）
+        val full = getObjectInner(handle) ?: return null
+        val startL = offset.coerceIn(0L, full.size.toLong())
+        val endL = minOf(offset + maxLen.toLong(), full.size.toLong())
+        if (startL >= endL) return ByteArray(0)
+        return full.copyOfRange(startL.toInt(), endL.toInt())
     }
 
     /** MTP 扩展：GetPartialObject64（0x95C1），params = [handle, offLo, offHi, lenLo, lenHi] */
-    private fun partialRead64(handle: Int, offset: Long, maxLen: Int): ByteArray? = try {
+    private fun partialRead64(handle: Int, offset: Long, maxLen: Int): ByteArray? {
         val resp = transaction(
             OP_GET_PARTIAL_OBJECT64,
             intArrayOf(handle, offset.toInt(), (offset ushr 32).toInt(), maxLen, 0)
         )
-        if (resp.code != RESP_OK) {
+        return if (resp.code != RESP_OK) {
             val msg = "偏移读64($handle,$offset,$maxLen)=0x${(resp.code and 0xFFFF).toString(16)}"
             AppLog.w("UsbPtp", msg)
             synchronized(lastDiagLock) { lastDiag = (msg + " | " + lastDiag).take(300) }
             null
         } else resp.data
-    } catch (t: Throwable) {
-        synchronized(lastDiagLock) { lastDiag = ("偏移读64异常=${t.message} | " + lastDiag).take(300) }
-        null
     }
 
     override fun close() {
-        if (!open) return
+        val conn = connection
+        val iface = usbIf
+        val wasOpen = open
         open = false
-        try { transaction(OP_CLOSE_SESSION) } catch (_: Throwable) {}
-        try { connection?.close() } catch (_: Throwable) {}
+        if (wasOpen) {
+            try { transaction(OP_CLOSE_SESSION) } catch (_: Throwable) {}
+        }
+        if (conn != null && iface != null) {
+            try { conn.releaseInterface(iface) } catch (_: Throwable) {}
+        }
+        try { conn?.close() } catch (_: Throwable) {}
         connection = null
+        usbIf = null
+        epIn = null
+        epOut = null
+        txid = 0
+        partialMode = 0
+        partialLimit = 0x8000
+        partialLimitCapped = false
+        lvUseEx = null
+        infoFailDetail = ""
         objectSizes.clear()
         objectProtected.clear()
-        AppLog.i("UsbPtp", "会话关闭")
+        if (wasOpen) AppLog.i("UsbPtp", "会话关闭")
     }
 
     /* ---------- PTP 协议 ---------- */
@@ -843,27 +880,29 @@ class UsbPtpSession(
         val hb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN)
         val total = hb.int
         val type = hb.short
-        var data = ByteArray(0)
+        val headCode = hb.short.toInt() and 0xFFFF
+        val headTxid = hb.int
+        if (headTxid != txid) throw IllegalStateException("容器 txid 错位 got=$headTxid want=$txid")
+        val data = ByteArray(0)
         when (type.toInt()) {
             2 -> {
-                // 数据容器：预分配精确大小，分块直填（零多余拷贝，50MB 对象峰值仅 1×）
+                // 数据容器：校验上限防脏帧头 OOM，原地 bulkTransfer 直填消除每 64KB 临时分配
                 val payload = total - 12
-                if (payload < 0) throw IllegalStateException("容器长度异常 total=$total")
-                val data = ByteArray(payload)
+                if (payload < 0 || payload > 512 * 1024 * 1024) {
+                    throw IllegalStateException("容器长度异常 total=$total")
+                }
+                val dataBuf = ByteArray(payload)
                 var filled = minOf(n - 12, payload)
-                System.arraycopy(head, 12, data, 0, filled)
+                System.arraycopy(head, 12, dataBuf, 0, filled)
                 if (payload > 0) onProgress(filled.toLong())
                 while (filled < payload) {
                     val want = minOf(BULK_CHUNK, payload - filled)
-                    val buf = ByteArray(want)
-                    val r = bulkIn(buf)
+                    val r = bulkInSlice(dataBuf, filled, want)
                     if (r <= 0) throw IllegalStateException("数据中断 @$filled/$payload")
-                    val cp = minOf(r, payload - filled)
-                    System.arraycopy(buf, 0, data, filled, cp)
-                    filled += cp
+                    filled += minOf(r, payload - filled)
                     onProgress(filled.toLong())
                 }
-                // ③ Response（数据恰为 512 倍数时设备先发 ZLP → 吸收；读到非响应容器=错位）
+                // ③ Response（数据恰为 512 倍数时设备先发 ZLP → 吸收；读到非响应容器/错 txid = 错位）
                 n = bulkIn(head)
                 zlp = 0
                 while (n == 0 && zlp++ < 3) n = bulkIn(head)
@@ -872,14 +911,12 @@ class UsbPtpSession(
                 rb.int; val rt = rb.short
                 if (rt.toInt() != 3) throw IllegalStateException("响应错位 type=$rt")
                 val code = rb.short.toInt() and 0xFFFF
-                rb.position(12)                 // 跳过 len/type/code/txid
-                return Resp(code, data, readParams(rb, n))
+                val rTxid = rb.int
+                if (rTxid != txid) throw IllegalStateException("响应 txid 错位 got=$rTxid want=$txid")
+                return Resp(code, dataBuf, readParams(rb, n))
             }
             3 -> {
-                val code = hb.short.toInt() and 0xFFFF
-                val pb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN)
-                pb.position(12)                 // 跳过 len/type/code/txid
-                return Resp(code, data, readParams(pb, n))
+                return Resp(headCode, data, readParams(hb, n))
             }
             else -> throw IllegalStateException("异常容器 type=$type")
         }
@@ -924,11 +961,14 @@ class UsbPtpSession(
     }
 
     /** bulk IN 读取；64KB 失败降 16KB 重试一次（个别机型大 transfer 不支持） */
-    private fun bulkIn(buf: ByteArray): Int {
+    private fun bulkIn(buf: ByteArray): Int = bulkInSlice(buf, 0, buf.size)
+
+    /** bulk IN 原地切片直填（minSdk 28 >= API 18，消除每 64KB 临时数组与拷贝） */
+    private fun bulkInSlice(buf: ByteArray, offset: Int, len: Int): Int {
         val conn = connection ?: throw IllegalStateException("会话未打开")
-        var r = conn.bulkTransfer(epIn, buf, buf.size, TIMEOUT)
-        if (r < 0 && buf.size > 16384) {
-            r = conn.bulkTransfer(epIn, buf, 16384, TIMEOUT)
+        var r = conn.bulkTransfer(epIn, buf, offset, len, TIMEOUT)
+        if (r < 0 && len > 16384) {
+            r = conn.bulkTransfer(epIn, buf, offset, 16384, TIMEOUT)
         }
         return r
     }
@@ -1042,7 +1082,7 @@ class UsbPtpSession(
         if (d.size < 4) return null
         val bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN)
         val cnt = bb.int
-        if (cnt < 0 || d.size < 4 + cnt * 4) return null
+        if (cnt < 0 || cnt > (d.size - 4) / 4) return null
         return IntArray(cnt) { bb.int }
     }
 }
