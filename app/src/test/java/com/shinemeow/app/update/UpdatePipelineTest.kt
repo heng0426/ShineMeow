@@ -140,7 +140,63 @@ class UpdatePipelineTest {
         assertTrue(UpdateManager.shouldShowDialog(UpdateState.Failed("下载中断", m), progressHidden = false))
         assertTrue(UpdateManager.shouldShowDialog(UpdateState.Available(m), progressHidden = false))
         assertTrue(UpdateManager.shouldShowDialog(UpdateState.NeedsPermission(m), progressHidden = false))
+        assertTrue(UpdateManager.shouldShowDialog(UpdateState.ReadyToInstall(m), progressHidden = false))
         assertTrue(UpdateManager.shouldShowDialog(UpdateState.Working(m, 50, "正在下载"), progressHidden = false))
         assertFalse(UpdateManager.shouldShowDialog(UpdateState.Working(m, 50, "正在下载"), progressHidden = true))
+    }
+
+    @Test
+    fun updateHttpHostAllowlistEnforcesTrustedDomainsAndBlocksLocal() {
+        assertTrue(UpdateHttp.isAllowedHost("github.com"))
+        assertTrue(UpdateHttp.isAllowedHost("api.github.com"))
+        assertTrue(UpdateHttp.isAllowedHost("objects.githubusercontent.com"))
+        assertTrue(UpdateHttp.isAllowedHost("cdn.example.org", setOf("example.org")))
+        assertFalse(UpdateHttp.isAllowedHost("evil.com"))
+        assertFalse(UpdateHttp.isAllowedHost("localhost", setOf("localhost")))
+        assertFalse(UpdateHttp.isAllowedHost("cam.local", setOf("cam.local")))
+        assertFalse(UpdateHttp.isAllowedHost("127.0.0.1", setOf("127.0.0.1")))
+        assertFalse(UpdateHttp.isAllowedHost("192.168.1.10", setOf("192.168.1.10")))
+        assertFalse(UpdateHttp.isAllowedHost("[::1]", setOf("[::1]")))
+    }
+
+    @Test
+    fun extractAllowedHostsFiltersInsecureAndLocalEntries() {
+        val hosts = UpdateHttp.extractAllowedHosts(
+            listOf(
+                "https://mirror.example.org/app.apk",
+                "http://insecure.example.org/app.apk",
+                "https://127.0.0.1/app.apk",
+                "https://localhost/app.apk",
+                "https://printer.local/app.apk",
+            ),
+        )
+        assertEquals(setOf("mirror.example.org"), hosts)
+    }
+
+    @Test
+    fun contentRangeValidationChecksEndAndTotalAgainstExpectedSize() {
+        assertTrue(ApkDownloader.isValidContentRange("bytes 100-999/1000", 100L, 1000L))
+        assertTrue(ApkDownloader.isValidContentRange("bytes 100-999/*", 100L, 1000L))
+        assertFalse(ApkDownloader.isValidContentRange("bytes 100-998/1000", 100L, 1000L))
+        assertFalse(ApkDownloader.isValidContentRange("bytes 100-999/2000", 100L, 1000L))
+        assertFalse(ApkDownloader.isValidContentRange("bytes 100-50/1000", 100L, 1000L))
+    }
+
+    @Test
+    fun requiredSpaceBytesAvoidsLongOverflow() {
+        assertEquals(Long.MAX_VALUE, ApkDownloader.requiredSpaceBytes(Long.MAX_VALUE, 0L))
+    }
+
+    @Test
+    fun shouldAutoCheckAllowsRecheckAfterClockRollback() {
+        val interval = 24L * 60L * 60L * 1000L
+        val now = 1_700_000_000_000L
+        assertTrue(UpdateManager.shouldAutoCheck(enabled = true, lastCheckAt = now + 10_000L, nowMs = now, intervalMs = interval))
+    }
+
+    @Test
+    fun formatUpdateProgressBytesUsesMbForZero() {
+        assertEquals("0.0 MB", formatUpdateProgressBytes(0L))
+        assertEquals("1.5 MB", formatUpdateProgressBytes(1572864L))
     }
 }

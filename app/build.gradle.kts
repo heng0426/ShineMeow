@@ -94,6 +94,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+        }
+    }
+
     // ===== 正式发布签名 =====
     // keystore 与口令走仓库根目录 keystore.properties（已 gitignore，绝不入库）。
     // 使用独立发布证书可长期平滑覆盖升级，不随本机 debug.keystore 变化；
