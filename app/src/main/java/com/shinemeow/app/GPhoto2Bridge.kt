@@ -9,6 +9,7 @@ object GPhoto2Bridge {
     init { System.loadLibrary("gphoto2_jni") }
 
     /** 首次调用：把 assets/gphoto2 里的 camlib/iolib 解包到 filesDir，并设置路径 */
+    @Synchronized
     fun setup(context: android.content.Context) {
         if (libReady) return
         val base = java.io.File(context.filesDir, "gphoto2")
@@ -33,9 +34,11 @@ object GPhoto2Bridge {
                         tmp.outputStream().use { output -> input.copyTo(output) }
                     }
                     if (f.exists()) f.delete()
-                    if (!tmp.renameTo(f)) tmp.delete()
+                    if (!tmp.renameTo(f)) {
+                        tmp.delete()
+                        throw java.io.IOException("解包失败：无法替换 ${f.name}")
+                    }
                 }
-                f.setReadable(true, false)
             }
         }
         nativeSetupLibPaths(
@@ -58,7 +61,7 @@ object GPhoto2Bridge {
     // ---- 原生传输路径（配对模式，nativePairingProbe 成功后自动建立常驻会话）----
     external fun nativeListNative(): String?            // "句柄:YYYYMMDD-HHMMSS:JPG|..."
     external fun nativeDownloadNative(handle: Int): ByteArray?
-    external fun nativePreviewNative(handle: Int, offset: Int, maxLen: Int): ByteArray?   // 对象局部数据（含内嵌缩略图）
+    external fun nativePreviewNative(handle: Int, offset: Long, maxLen: Int): ByteArray?   // 对象局部数据（含内嵌缩略图，64 位偏移支持 >=4GB 视频）
     external fun nativeObjectSizeNative(handle: Int): Long                                // 对象总大小（0x9421，字节）
     external fun nativeEventPollNative(): Int           // 消费 0x941c 事件，维持会话健康
     external fun nativeTransferClose()

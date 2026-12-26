@@ -3,6 +3,7 @@
 #include <strings.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <pthread.h>
 #include <android/log.h>
 #include <gphoto2/gphoto2.h>
 #include <gphoto2/gphoto2-setting.h>
@@ -14,12 +15,17 @@
 static Camera    *g_camera  = NULL;
 static GPContext *g_context = NULL;
 
-/* 原生传输路径（配对模式）的常驻会话：Kotlin camMutex 保证串行访问 */
+/* 原生传输路径（配对模式）的常驻会话：内部用 g_tx_lock 保护全局 fd 与事件台账 */
+static pthread_mutex_t g_tx_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_tfd  = -1;      /* 传输会话命令通道 */
 static int g_tefd = -1;      /* 传输会话事件通道 */
 static unsigned int g_ttid = 0;
 static unsigned int g_storages[4];
 static int g_nstorages = 0;
+static int g_pend_n = 0;
+static int g_evlog_n = 0;
+static int g_propchg_n = 0;
+static void transfer_close_locked(void);
 
 /* ---------- 设置持久化：PTP/IP GUID 跨启动稳定 ----------
  * 相机按 INIT 包里的 GUID 识别已配对主机；libgphoto2 默认把 GUID 存在
@@ -355,6 +361,7 @@ static int pp_write_all(int fd, const unsigned char *buf, int len) {
     int off = 0;
     while (off < len) {
         int w = (int) send(fd, buf + off, len - off, 0);
+        if (w < 0 && errno == EINTR) continue;
         if (w <= 0) return -1;
         off += w;
     }
@@ -365,6 +372,7 @@ static int pp_read_exact(int fd, unsigned char *buf, int len) {
     int off = 0;
     while (off < len) {
         int r = (int) recv(fd, buf + off, len - off, 0);
+        if (r < 0 && errno == EINTR) continue;
         if (r <= 0) return -1;
         off += r;
     }
@@ -397,23 +405,26 @@ static int pp_cmd_frame(int fd, unsigned char *frame, int len) {
 static int pp_expect(int fd, int want_type, unsigned char **payload_out, int *plen_out) {
     *payload_out = NULL;                    /* 入口即清空：失败时调用方不会拿到悬垂指针 */
     *plen_out = 0;
-    unsigned char *payload = NULL;
-    int plen = 0;
-    int type = pp_read_frame(fd, &payload, &plen);
-    if (type < 0) return -1;
-    if (type == PP_PROBE_REQ) {           /* 顺手应答探测帧 */
-        unsigned char resp[8] = {8, 0, 0, 0, 14, 0, 0, 0};
-        pp_write_all(fd, resp, 8);
-        free(payload);
-        return pp_expect(fd, want_type, payload_out, plen_out);
+    for (int probes = 0; probes < 8; probes++) {
+        unsigned char *payload = NULL;
+        int plen = 0;
+        int type = pp_read_frame(fd, &payload, &plen);
+        if (type < 0) return -1;
+        if (type == PP_PROBE_REQ) {           /* 顺手应答探测帧（限次防死循环/栈溢出） */
+            unsigned char resp[8] = {8, 0, 0, 0, 14, 0, 0, 0};
+            free(payload);
+            if (pp_write_all(fd, resp, 8) != 0) return -1;
+            continue;
+        }
+        if (type != want_type) {
+            free(payload);
+            return -2;
+        }
+        *payload_out = payload;
+        *plen_out = plen;
+        return 0;
     }
-    if (type != want_type) {
-        free(payload);
-        return -2;
-    }
-    *payload_out = payload;
-    *plen_out = plen;
-    return 0;
+    return -2;
 }
 
 /* data-in 事务：请求 → StartData → Data/EndData → OpResponse；数据拼接返回。
@@ -449,34 +460,93 @@ static int pp_data_in2(int fd, unsigned short op, unsigned int tid,
 
     unsigned char *pl = NULL; int plen = 0;
     int type = pp_read_frame(fd, &pl, &plen);
+    if (type < 0) {
+        free(pl);
+        return -1;
+    }
     if (type != PP_START_DATA) {
         if (type == PP_OP_RESP && plen >= 2 && rc_out) *rc_out = pl[0] | (pl[1] << 8);
-        free(pl); return -3;
+        free(pl);
+        return (type == PP_OP_RESP) ? -3 : -4;
+    }
+    if (plen < 12) {
+        free(pl);
+        if (g_tfd >= 0 && fd == g_tfd) transfer_close_locked();
+        return -4;
     }
     unsigned long long total = 0;
-    if (plen >= 12) memcpy(&total, pl + 4, 8);
+    memcpy(&total, pl + 4, 8);
     free(pl); pl = NULL;
-    if (total > 64ull * 1024 * 1024) return -3;             /* 总量 sanity 上限 */
+    if (total > 64ull * 1024 * 1024) {                       /* 总量 sanity 上限：避免失步残留污染连接 */
+        if (g_tfd >= 0 && fd == g_tfd) transfer_close_locked();
+        return -4;
+    }
 
     unsigned char *acc = (unsigned char *) malloc((size_t) total + 1);
-    if (!acc) return -3;
-    unsigned long long got = 0;
-    while (got < total) {
-        type = pp_read_frame(fd, &pl, &plen);
-        if (type != PP_DATA && type != PP_END_DATA) { free(pl); free(acc); return -4; }
-        if (plen >= 4) {
-            unsigned long long chunk = (unsigned long long) plen - 4;
-            if (got + chunk > total) chunk = total - got;   /* 防止超出 total 的堆溢出 */
-            memcpy(acc + got, pl + 4, (size_t) chunk);
-            got += chunk;
-        }
-        free(pl); pl = NULL;
+    if (!acc) {
+        if (g_tfd >= 0 && fd == g_tfd) transfer_close_locked();
+        return -4;
     }
-    type = pp_read_frame(fd, &pl, &plen);
+    unsigned long long got = 0;
+    int empty_frames = 0;
+    int saw_end = 0;
+    int next_type = -1;
+    unsigned char *next_pl = NULL;
+    int next_plen = 0;
+
+    if (total == 0) {
+        /* 0 字节数据阶段：部分栈会先发 0B EndData 再发 OpResponse，也可能直接发 OpResponse */
+        type = pp_read_frame(fd, &pl, &plen);
+        if (type == PP_END_DATA) {
+            free(pl); pl = NULL;
+            saw_end = 1;
+        } else {
+            next_type = type; next_pl = pl; next_plen = plen;
+            pl = NULL;
+        }
+    } else {
+        while (!saw_end) {
+            type = pp_read_frame(fd, &pl, &plen);
+            if (type != PP_DATA && type != PP_END_DATA) {
+                free(pl); free(acc);
+                if (g_tfd >= 0 && fd == g_tfd) transfer_close_locked();
+                return -4;
+            }
+            if (plen > 4) {
+                unsigned long long chunk = (unsigned long long) plen - 4;
+                if (got + chunk > total) chunk = total - got;   /* 防止超出 total 的堆溢出 */
+                if (chunk > 0) {
+                    memcpy(acc + got, pl + 4, (size_t) chunk);
+                    got += chunk;
+                }
+                empty_frames = 0;
+            } else if (type == PP_DATA && ++empty_frames > 4) {
+                free(pl); free(acc);
+                if (g_tfd >= 0 && fd == g_tfd) transfer_close_locked();
+                return -4;
+            }
+            free(pl); pl = NULL;
+            if (type == PP_END_DATA) {
+                saw_end = 1;
+            } else if (got >= total) {
+                break;
+            }
+        }
+    }
+
+    if (next_type >= 0 || next_pl != NULL) {
+        type = next_type; pl = next_pl; plen = next_plen;
+    } else {
+        type = pp_read_frame(fd, &pl, &plen);
+    }
     int rtype = type;
     unsigned int rc16 = (plen >= 2) ? (pl[0] | (pl[1] << 8)) : 0;
     free(pl); pl = NULL;
-    if (rtype != PP_OP_RESP) { free(acc); return -5; }
+    if (rtype != PP_OP_RESP || plen < 2) {
+        free(acc);
+        if (g_tfd >= 0 && fd == g_tfd) transfer_close_locked();
+        return -5;
+    }
     if (rc_out) *rc_out = rc16;
     if (rc16 != 0x2001) { free(acc); return -6; }
     *data_out = acc;
@@ -518,8 +588,8 @@ static int pp_cmd_in_rc(int fd, unsigned short op, unsigned int tid,
     if (rc != 0) return -1;
     unsigned char *pl = NULL; int plen = 0;
     int type = pp_read_frame(fd, &pl, &plen);
-    int r = (type == PP_OP_RESP) ? 0 : -2;
-    if (r == 0 && plen >= 2) {
+    int r = (type == PP_OP_RESP && plen >= 2) ? 0 : -2;
+    if (r == 0) {
         unsigned int rc16 = pl[0] | (pl[1] << 8);
         if (rc_out) *rc_out = rc16;
         if (rc16 != 0x2001) r = -6;
@@ -584,15 +654,15 @@ static int pp_data_out(int fd, unsigned short op, unsigned int tid,
     ed[0] = elen & 0xff; ed[1] = (elen >> 8) & 0xff; ed[2] = (elen >> 16) & 0xff; ed[3] = (elen >> 24) & 0xff;
     ed[4] = PP_END_DATA;
     ed[8] = tid & 0xff; ed[9] = (tid >> 8) & 0xff; ed[10] = (tid >> 16) & 0xff; ed[11] = (tid >> 24) & 0xff;
-    memcpy(ed + 12, data, (size_t) datalen);
+    if (datalen > 0 && data) memcpy(ed + 12, data, (size_t) datalen);
     rc = pp_write_all(fd, ed, elen);
     free(ed); ed = NULL;
     if (rc != 0) return -1;
 
     unsigned char *pl = NULL; int plen = 0;
     int type = pp_read_frame(fd, &pl, &plen);
-    int r = (type == PP_OP_RESP) ? 0 : -2;
-    if (r == 0 && plen >= 2) {
+    int r = (type == PP_OP_RESP && plen >= 2) ? 0 : -2;
+    if (r == 0) {
         unsigned int rc16 = pl[0] | (pl[1] << 8);
         if (rc_out) *rc_out = rc16;
         if (rc16 != 0x2001) r = -6;
@@ -714,9 +784,9 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePairingProbe(
      * nativeEventPollNative / nativeTransferClose 使用。 */
     if (result == 0) {
         usleep(300 * 1000);
-        if (g_tfd >= 0) { close(g_tfd); g_tfd = -1; }
-        if (g_tefd >= 0) { close(g_tefd); g_tefd = -1; }
-        g_ttid = 0; g_nstorages = 0;
+        pthread_mutex_lock(&g_tx_lock);
+        transfer_close_locked();
+        pthread_mutex_unlock(&g_tx_lock);
 
         int tfd = pp_socket(ip, 4000);
         if (tfd >= 0) {
@@ -740,6 +810,8 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePairingProbe(
                 if (tefd >= 0) {
                     unsigned int p1 = 1;
                     unsigned int tid2 = 0;
+                    unsigned int tmp_storages[4] = {0, 0, 0, 0};
+                    int tmp_nstorages = 0;
                     int ok = (pp_cmd_in(tfd, 0x1002, tid2++, &p1, 1) == 0);   /* OpenSession */
                     unsigned char *d2 = NULL; int d2len = 0;
                     if (ok && pp_data_in(tfd, 0x941c, tid2++, NULL, 0, &d2, &d2len) == 0)
@@ -748,13 +820,16 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePairingProbe(
                     free(d2); d2 = NULL;
                     if (ok && pp_data_in(tfd, 0x1004, tid2++, NULL, 0, &d2, &d2len) == 0) {
                         if (d2len >= 4) {
-                            int cnt = 0; memcpy(&cnt, d2, 4);
+                            unsigned int cnt = 0; memcpy(&cnt, d2, 4);
+                            unsigned int max_by_len = (unsigned int) ((d2len - 4) / 4);
+                            if (cnt > max_by_len) cnt = max_by_len;
                             if (cnt > 4) cnt = 4;
-                            for (int i = 0; i < cnt && d2len >= 4 + (i + 1) * 4; i++)
-                                memcpy(&g_storages[i], d2 + 4 + i * 4, 4);
-                            g_nstorages = cnt;
+                            for (unsigned int i = 0; i < cnt; i++) {
+                                memcpy(&tmp_storages[i], d2 + 4 + i * 4, 4);
+                                tmp_nstorages++;
+                            }
                         }
-                        LOGI("tsession: GetStorageIDs OK (%d B, %d 存储)", d2len, g_nstorages);
+                        LOGI("tsession: GetStorageIDs OK (%d B, %d 存储)", d2len, tmp_nstorages);
                         free(d2); d2 = NULL;
                     } else ok = 0;
                     free(d2); d2 = NULL;
@@ -764,23 +839,32 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePairingProbe(
                     }
                     free(d2); d2 = NULL;
                     if (ok) {
+                        pthread_mutex_lock(&g_tx_lock);
+                        transfer_close_locked();
                         g_tfd = tfd; g_tefd = tefd; g_ttid = tid2;
+                        for (int i = 0; i < tmp_nstorages; i++) g_storages[i] = tmp_storages[i];
+                        g_nstorages = tmp_nstorages;
+                        pthread_mutex_unlock(&g_tx_lock);
                         LOGI("tsession: transfer session ready");
                     } else {
                         LOGE("tsession: open failed");
                         close(tefd); close(tfd);
+                        result = -204;
                     }
                 } else {
                     LOGE("tsession: event channel failed");
                     close(tfd);
+                    result = -203;
                 }
             } else {
                 free(pl); pl = NULL;
                 LOGE("tsession: INIT failed");
                 close(tfd);
+                result = -202;
             }
         } else {
             LOGE("tsession: connect failed");
+            result = -201;
         }
     }
 
@@ -791,15 +875,21 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePairingProbe(
 /* ---------- 原生传输路径：列目录 / 下载 / 事件 / 关闭 ---------- */
 
 static void transfer_close_locked(void) {
-    if (g_tfd >= 0) { close(g_tfd); g_tfd = -1; }
-    if (g_tefd >= 0) { close(g_tefd); g_tefd = -1; }
+    if (g_tfd >= 0) { shutdown(g_tfd, SHUT_RDWR); close(g_tfd); g_tfd = -1; }
+    if (g_tefd >= 0) { shutdown(g_tefd, SHUT_RDWR); close(g_tefd); g_tefd = -1; }
     g_ttid = 0;
+    g_nstorages = 0;
+    g_pend_n = 0;
+    g_evlog_n = 0;
+    g_propchg_n = 0;
 }
 
 JNIEXPORT void JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeTransferClose(JNIEnv *env, jclass clz) {
     (void) env; (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
     transfer_close_locked();
+    pthread_mutex_unlock(&g_tx_lock);
     LOGI("tsession: closed");
 }
 
@@ -818,20 +908,23 @@ static int cmp_u32(const void *a, const void *b) {
 /* 0x62 = 视频（MOV/MP4）。2026-10-22 探针实测：录像后句柄段 0x62、出现在 0x9434 表里，
  * 但 0x1014 GetObjectInfo 对视频返 0x200A —— 文件名拿不到，只能靠时间戳表 + 合成名。 */
 #define HI_IS_MOV(hi) (((hi) & 0xff00u) == 0x6200u)
-JNIEXPORT jstring JNICALL
-Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
-    (void) clz;
+static int queue_has_u32(const unsigned int *q, int n, unsigned int v) {
+    for (int i = 0; i < n; i++) if (q[i] == v) return 1;
+    return 0;
+}
+
+static jstring list_native_locked(JNIEnv *env) {
     if (g_tfd < 0) return NULL;
 
-    /* 时间戳表：句柄 → "YYYYMMDD-HHMMSS"。0x9434 全量收集（堆分配）；
-     * 早期版本固定 256 截断，886 张会丢 630+ 的时间戳 → 日期分组全错。 */
+    /* 时间戳表：句柄 → "YYYYMMDD-HHMMSS"。0x9434 动态扩容（最高 65536 条，避免 >4096 截断） */
     typedef struct { unsigned int handle; char stamp[24]; } StampEnt;
-    const int MAX_STAMPS = 4096;
-    StampEnt *stamps = (StampEnt *) malloc(sizeof(StampEnt) * MAX_STAMPS);
-    const int MAX_FILES = 16384;
-    unsigned int *files = (unsigned int *) malloc(sizeof(unsigned int) * MAX_FILES);
+    const int MAX_STAMPS = 65536;
+    const int MAX_FILES = 65536;
     const int MAX_QUEUE = 8192;
-    unsigned int *queue = (unsigned int *) malloc(sizeof(unsigned int) * MAX_QUEUE);
+    int stamp_cap = 1024;
+    StampEnt *stamps = (StampEnt *) malloc(sizeof(StampEnt) * (size_t) stamp_cap);
+    unsigned int *files = (unsigned int *) malloc(sizeof(unsigned int) * (size_t) MAX_FILES);
+    unsigned int *queue = (unsigned int *) malloc(sizeof(unsigned int) * (size_t) MAX_QUEUE);
     if (!stamps || !files || !queue) {
         free(stamps); free(files); free(queue);
         return NULL;
@@ -843,8 +936,18 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
         unsigned char *sd = NULL; int sdlen = 0;
         if (pp_data_in2(g_tfd, 0x9434, g_ttid++, sp, 3, &sd, &sdlen, NULL) != 0) continue;
         if (sdlen >= 8) {
-            int cnt = 0; memcpy(&cnt, sd + 4, 4);
-            for (int i = 0; i < cnt && nstamps < MAX_STAMPS && sdlen >= 8 + (i + 1) * 16; i++) {
+            unsigned int raw_cnt = 0; memcpy(&raw_cnt, sd + 4, 4);
+            unsigned int max_by_len = (unsigned int) ((sdlen - 8) / 16);
+            int cnt = (int) (raw_cnt < max_by_len ? raw_cnt : max_by_len);
+            for (int i = 0; i < cnt && nstamps < MAX_STAMPS; i++) {
+                if (nstamps >= stamp_cap) {
+                    int new_cap = stamp_cap * 2;
+                    if (new_cap > MAX_STAMPS) new_cap = MAX_STAMPS;
+                    StampEnt *grown = (StampEnt *) realloc(stamps, sizeof(StampEnt) * (size_t) new_cap);
+                    if (!grown) break;
+                    stamps = grown;
+                    stamp_cap = new_cap;
+                }
                 unsigned int h, t1, t2;
                 memcpy(&h,  sd + 8 + i * 16 + 0, 4);
                 memcpy(&t1, sd + 8 + i * 16 + 8, 4);
@@ -861,8 +964,7 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
     }
     LOGI("list: 时间戳表 %d 项", nstamps);
 
-    /* 递归枚举（BFS ≤3 层）：parent=0 根层起步；非 JPG/NEF 位段句柄视为
-     * association/标记，下钻取文件（标记句柄子层为空，无害）。 */
+    /* 递归枚举（BFS ≤3 层）：0x1007 数据集为 AUINT32([u32 count][u32 h0]...)，必须跳过前 4B count */
     unsigned int ohp[3] = {0xffffffffu, 0xffffffffu, 0x00000000u};
     unsigned char *d = NULL; int dlen = 0;
     if (pp_data_in2(g_tfd, 0x1007, g_ttid++, ohp, 3, &d, &dlen, NULL) != 0 || !d) {
@@ -870,12 +972,18 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
         free(stamps); free(files); free(queue);
         return NULL;
     }
-    int n = dlen / 4;
-    for (int i = 0; i < n; i++) {
-        unsigned int h; memcpy(&h, d + i * 4, 4);
-        unsigned int hi16 = (h >> 16) & 0xffff;
-        if (HI_IS_JPG(hi16) || HI_IS_NEF(hi16) || HI_IS_MOV(hi16)) { if (nf < MAX_FILES) files[nf++] = h; }
-        else if (qt < MAX_QUEUE) queue[qt++] = h;
+    int n = 0;
+    if (dlen >= 4) {
+        unsigned int raw_n = 0; memcpy(&raw_n, d, 4);
+        unsigned int max_n = (unsigned int) ((dlen - 4) / 4);
+        n = (int) (raw_n < max_n ? raw_n : max_n);
+        for (int i = 0; i < n; i++) {
+            unsigned int h; memcpy(&h, d + 4 + i * 4, 4);
+            if (h == 0) continue;
+            unsigned int hi16 = (h >> 16) & 0xffff;
+            if (HI_IS_JPG(hi16) || HI_IS_NEF(hi16) || HI_IS_MOV(hi16)) { if (nf < MAX_FILES) files[nf++] = h; }
+            else if (qt < MAX_QUEUE && !queue_has_u32(queue, qt, h)) queue[qt++] = h;
+        }
     }
     free(d);
     int layer_end = qt, depth = 0;
@@ -883,13 +991,16 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
         unsigned int parent = queue[qh++];
         unsigned char *d2 = NULL; int dl2 = 0;
         unsigned int php[3] = {0xffffffffu, 0x00000000u, parent};
-        if (pp_data_in2(g_tfd, 0x1007, g_ttid++, php, 3, &d2, &dl2, NULL) == 0 && d2) {
-            int n2 = dl2 / 4;
+        if (pp_data_in2(g_tfd, 0x1007, g_ttid++, php, 3, &d2, &dl2, NULL) == 0 && d2 && dl2 >= 4) {
+            unsigned int raw_n2 = 0; memcpy(&raw_n2, d2, 4);
+            unsigned int max_n2 = (unsigned int) ((dl2 - 4) / 4);
+            int n2 = (int) (raw_n2 < max_n2 ? raw_n2 : max_n2);
             for (int i = 0; i < n2; i++) {
-                unsigned int h; memcpy(&h, d2 + i * 4, 4);
+                unsigned int h; memcpy(&h, d2 + 4 + i * 4, 4);
+                if (h == 0) continue;
                 unsigned int hi16 = (h >> 16) & 0xffff;
                 if (HI_IS_JPG(hi16) || HI_IS_NEF(hi16) || HI_IS_MOV(hi16)) { if (nf < MAX_FILES) files[nf++] = h; }
-                else if (qt < MAX_QUEUE) queue[qt++] = h;
+                else if (qt < MAX_QUEUE && !queue_has_u32(queue, qt, h)) queue[qt++] = h;
             }
         }
         free(d2);
@@ -950,14 +1061,20 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
     return js;
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_shinemeow_app_GPhoto2Bridge_nativeListNative(JNIEnv *env, jclass clz) {
+    (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    jstring js = list_native_locked(env);
+    pthread_mutex_unlock(&g_tx_lock);
+    return js;
+}
+
 /* ==================== 拍摄后增量刷新（只拉新对象，不全量枚举） ==================== */
 
-/* ObjectAdded 句柄暂存：0x941c 保活与 0x90c7 轮询都会消费相机事件队列，
- * 谁消费谁入缓冲，nativePollObjectAddedNative 汇总返回——句柄不因消费方
- * 不同而丢失。camMutex 串行保护，无需加锁。 */
+/* ObjectAdded 句柄暂存：由 g_tx_lock 保护 */
 #define PENDING_MAX 64
 static unsigned int g_pending[PENDING_MAX];
-static int g_pend_n = 0;
 static int pending_has(unsigned int h) {
     for (int i = 0; i < g_pend_n; i++) if (g_pending[i] == h) return 1;
     return 0;
@@ -966,23 +1083,21 @@ static void pending_push(unsigned int h) {
     if (pending_has(h)) return;
     if (g_pend_n < PENDING_MAX) g_pending[g_pend_n++] = h;
 }
-/* ---------- 事件台账（P2 调查用）：记录**全部**事件码，不只是对象事件 ----------
- * 动机：0x941c 的数据集里每条事件都是 (u16 code + u32 param)，但旧代码只白名单收
- * 0x4002/0xC101，其余全丢——于是"相机到底会不会推属性变更事件（0x4006 等）"这个问题
- * 在 App 里永远看不见。这里把每条事件都抄一份进环形缓冲，诊断入口 `--ez eventprobe`
- * 取走打印；非对象事件顺带打一行 logcat（量很小，属性变更才发）。
- * 并发：与 g_pending 相同——所有写路径都在 Kotlin 的 camMutex 内，无需内部锁。 */
+/* ---------- 事件台账（P2 调查用）：记录**全部**事件码，由 g_tx_lock 保护 ---------- */
 #define EVLOG_MAX 64
 static unsigned int g_evlog_code[EVLOG_MAX];
 static unsigned int g_evlog_param[EVLOG_MAX];
-static int g_evlog_n = 0;
 
 static void evlog_push(unsigned int code, unsigned int param) {
-    if (g_evlog_n < EVLOG_MAX) {
-        g_evlog_code[g_evlog_n] = code;
-        g_evlog_param[g_evlog_n] = param;
-        g_evlog_n++;
+    if (g_evlog_n >= EVLOG_MAX) {
+        /* 满后平移覆盖最旧事件，避免 0x4006 刷满后丢掉末尾 0x400D 机身拍摄事件 */
+        memmove(g_evlog_code, g_evlog_code + 1, sizeof(unsigned int) * (EVLOG_MAX - 1));
+        memmove(g_evlog_param, g_evlog_param + 1, sizeof(unsigned int) * (EVLOG_MAX - 1));
+        g_evlog_n = EVLOG_MAX - 1;
     }
+    g_evlog_code[g_evlog_n] = code;
+    g_evlog_param[g_evlog_n] = param;
+    g_evlog_n++;
     /* 只给"非对象/非属性变更"事件留痕：对象事件连拍时成串、0x4006 取景时每秒数条，
      * 都会刷屏（诊断要全码时走 --ez eventprobe 的台账） */
     if (code != 0x4002 && code != 0xC101 && code != 0x4006)
@@ -990,11 +1105,9 @@ static void evlog_push(unsigned int code, unsigned int param) {
 }
 
 /* ---------- 属性变更台账（P2 事件驱动）：0x4006 的 param 就是属性码 ----------
- * 只做"收集 + 去重"，**过滤交给 Kotlin**（白名单必须跟着 App 实际显示的参数走，
- * 放在 C 层会变成第二份真相，新增参数容易漏）。取走即清空。 */
+ * 只做"收集 + 去重"，**过滤交给 Kotlin**。由 g_tx_lock 保护。 */
 #define PROPCHG_MAX 48
 static unsigned int g_propchg[PROPCHG_MAX];
-static int g_propchg_n = 0;
 
 static void propchg_push(unsigned int prop) {
     for (int i = 0; i < g_propchg_n; i++) if (g_propchg[i] == prop) return;
@@ -1026,9 +1139,8 @@ static void pending_collect(const unsigned char *d, int dlen, int cnt_u32) {
     int avail = dlen - off;
     if (avail < cnt * 6) return;                                 /* 布局不符 → 放弃 */
     int stride = avail / cnt;
-    if (stride < 6) stride = 6;
-    if (stride > 8) stride = 8;                                  /* 8 起为对齐填充，不再往后猜 */
-    int poff = (stride >= 8) ? 4 : 2;                            /* param 相对事件起点的偏移 */
+    if (stride != 6 && stride != 8) return;                      /* 仅接受 6B(0x90c7) 或 8B(0x941c) */
+    int poff = (stride == 8) ? 4 : 2;                            /* param 相对事件起点的偏移 */
     for (int i = 0; i < cnt; i++, off += stride) {
         unsigned code = (unsigned) d[off] | ((unsigned) d[off + 1] << 8);
         unsigned param = 0;
@@ -1087,10 +1199,7 @@ static int table_stamp(unsigned int handle, char *stamp, size_t sz) {
  * 主路径 0x1014 GetObjectInfo：文件名后缀判 type、CaptureDate 取 stamp；
  * 0x1014 失败时 0x9434 表兜底 stamp + 旧位段白名单猜 type（猜不出 → NULL
  * 回退全量枚举）。 */
-JNIEXPORT jstring JNICALL
-Java_com_shinemeow_app_GPhoto2Bridge_nativeObjectInfoNative(
-        JNIEnv *env, jclass clz, jint handle) {
-    (void) clz;
+static jstring object_info_native_locked(JNIEnv *env, jint handle) {
     if (g_tfd < 0) return NULL;
     unsigned int h = (unsigned int) handle;
     char stamp[24] = "00000000-000000";
@@ -1132,16 +1241,21 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeObjectInfoNative(
     return (*env)->NewStringUTF(env, line);
 }
 
-/* 0x9434 时间戳全表："h:YYYYMMDD-HHMMSS|..."（拍后增量差集刷新用）。
- * 单事务拉全表（千张 ~14KB），远轻于全量 list 的多事务 BFS 递归。
- * 0x9434 表是相机维护的权威清单——新照片写卡完成才入表，差集即真新照片
- * （事件 ObjectAdded 在拍进卡模式下多为 SDRAM 临时 id，0x1014 查无此对象，
- * 不可作差集依据）。NULL = 拉取失败（上层回退全量枚举）。 */
 JNIEXPORT jstring JNICALL
-Java_com_shinemeow_app_GPhoto2Bridge_nativeStampTableNative(JNIEnv *env, jclass clz) {
+Java_com_shinemeow_app_GPhoto2Bridge_nativeObjectInfoNative(
+        JNIEnv *env, jclass clz, jint handle) {
     (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    jstring js = object_info_native_locked(env, handle);
+    pthread_mutex_unlock(&g_tx_lock);
+    return js;
+}
+
+/* 0x9434 时间戳全表："h:YYYYMMDD-HHMMSS|..."（动态扩容，最高 65536 条，避免 >4096 截断） */
+static jstring stamp_table_native_locked(JNIEnv *env) {
     if (g_tfd < 0) return NULL;
-    const size_t cap = (size_t) 4096 * 32 + 64;
+    size_t cap = 64 * 1024;
+    const size_t MAX_CAP = (size_t) 65536 * 32 + 64;
     char *out = (char *) malloc(cap);
     if (!out) return NULL;
     size_t o = 0; out[0] = 0;
@@ -1150,8 +1264,19 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeStampTableNative(JNIEnv *env, jclass 
         unsigned char *sd = NULL; int sdlen = 0;
         if (pp_data_in2(g_tfd, 0x9434, g_ttid++, sp, 3, &sd, &sdlen, NULL) != 0) continue;
         if (sdlen >= 8) {
-            int cnt = 0; memcpy(&cnt, sd + 4, 4);
-            for (int i = 0; i < cnt && sdlen >= 8 + (i + 1) * 16; i++) {
+            unsigned int raw_cnt = 0; memcpy(&raw_cnt, sd + 4, 4);
+            unsigned int max_by_len = (unsigned int) ((sdlen - 8) / 16);
+            int cnt = (int) (raw_cnt < max_by_len ? raw_cnt : max_by_len);
+            for (int i = 0; i < cnt; i++) {
+                if (o + 48 >= cap) {
+                    if (cap >= MAX_CAP) break;
+                    size_t new_cap = cap * 2;
+                    if (new_cap > MAX_CAP) new_cap = MAX_CAP;
+                    char *grown = (char *) realloc(out, new_cap);
+                    if (!grown) break;
+                    out = grown;
+                    cap = new_cap;
+                }
                 unsigned int h, t1, t2;
                 memcpy(&h,  sd + 8 + i * 16 + 0, 4);
                 memcpy(&t1, sd + 8 + i * 16 + 8, 4);
@@ -1174,19 +1299,23 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeStampTableNative(JNIEnv *env, jclass 
     return js;
 }
 
-/* 事件轮询（0x90c7 GetEvent）：返回 ObjectAdded(0x4002)/SDRAM(0xC101) 的对象句柄数组，
- * 先取缓冲（0x941c 保活消费进来的）再发 0x90c7 补充，合并去重。
- * dataset = u16 count + N×(u16 code + u32 param)。NULL = 通道拒绝/传输失败。 */
-JNIEXPORT jintArray JNICALL
-Java_com_shinemeow_app_GPhoto2Bridge_nativePollObjectAddedNative(JNIEnv *env, jclass clz) {
+JNIEXPORT jstring JNICALL
+Java_com_shinemeow_app_GPhoto2Bridge_nativeStampTableNative(JNIEnv *env, jclass clz) {
     (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    jstring js = stamp_table_native_locked(env);
+    pthread_mutex_unlock(&g_tx_lock);
+    return js;
+}
+
+/* 事件轮询（0x90c7 GetEvent） */
+static jintArray poll_object_added_native_locked(JNIEnv *env) {
     if (g_tfd < 0) return NULL;
     jint tmp[PENDING_MAX + 256];
     int n = 0;
     int cap = (int) (sizeof(tmp) / sizeof(tmp[0]));
     for (int i = 0; i < g_pend_n && n < cap; i++) tmp[n++] = (jint) g_pending[i];
     g_pend_n = 0;
-    /* tmp 去重（缓冲本身无重复，但与 0x90c7 结果可能重叠） */
     int w = 0;
     for (int i = 0; i < n; i++) {
         int dup = 0;
@@ -1197,13 +1326,12 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePollObjectAddedNative(JNIEnv *env, jc
     unsigned char *d = NULL; int dlen = 0;
     int r = pp_data_in2(g_tfd, 0x90C7, g_ttid++, NULL, 0, &d, &dlen, NULL);
     if (r == 0 && d) {
-        pending_collect(d, dlen, 0);          /* 本轮收的入缓冲，再整体并入返回 */
+        pending_collect(d, dlen, 0);
         for (int i = 0; i < g_pend_n && n < cap; i++) tmp[n++] = (jint) g_pending[i];
         g_pend_n = 0;
     }
     free(d);
-    if (r != 0 && n == 0) return NULL;        /* 通道失败且无存量 → 上层回退 */
-    /* 最终去重 */
+    if (r != 0 && n == 0) return NULL;
     w = 0;
     for (int i = 0; i < n; i++) {
         int dup = 0;
@@ -1216,33 +1344,44 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePollObjectAddedNative(JNIEnv *env, jc
     return out;
 }
 
-/* 事件台账取走（P2 诊断）：返回 [code,param, code,param, …]（int 成对），取完即清空。
- * 与 nativePollObjectAddedNative 无关：那个只给对象句柄，这个给全部事件码。 */
+JNIEXPORT jintArray JNICALL
+Java_com_shinemeow_app_GPhoto2Bridge_nativePollObjectAddedNative(JNIEnv *env, jclass clz) {
+    (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    jintArray out = poll_object_added_native_locked(env);
+    pthread_mutex_unlock(&g_tx_lock);
+    return out;
+}
+
+/* 事件台账取走（P2 诊断）：返回 [code,param, code,param, …]（int 成对），取完即清空。 */
 JNIEXPORT jintArray JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeEventLogNative(JNIEnv *env, jclass clz) {
     (void) clz;
     jint tmp[EVLOG_MAX * 2];
     int n = 0;
+    pthread_mutex_lock(&g_tx_lock);
     for (int i = 0; i < g_evlog_n; i++) {
         tmp[n++] = (jint) g_evlog_code[i];
         tmp[n++] = (jint) g_evlog_param[i];
     }
     g_evlog_n = 0;
+    pthread_mutex_unlock(&g_tx_lock);
     jintArray out = (*env)->NewIntArray(env, n);
     if (!out) return NULL;
     if (n > 0) (*env)->SetIntArrayRegion(env, out, 0, n, tmp);
     return out;
 }
 
-/* 属性变更台账取走（P2 事件驱动）：返回 0x4006 收集到的属性码（已去重），取完即清空。
- * 是否回读由 Kotlin 的白名单决定（只有 App 真正显示的属性才回读）。 */
+/* 属性变更台账取走（P2 事件驱动）：返回 0x4006 收集到的属性码（已去重），取完即清空。 */
 JNIEXPORT jintArray JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativePropChangesNative(JNIEnv *env, jclass clz) {
     (void) clz;
     jint tmp[PROPCHG_MAX];
+    pthread_mutex_lock(&g_tx_lock);
     int n = g_propchg_n;
     for (int i = 0; i < n; i++) tmp[i] = (jint) g_propchg[i];
     g_propchg_n = 0;
+    pthread_mutex_unlock(&g_tx_lock);
     jintArray out = (*env)->NewIntArray(env, n);
     if (!out) return NULL;
     if (n > 0) (*env)->SetIntArrayRegion(env, out, 0, n, tmp);
@@ -1250,10 +1389,7 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePropChangesNative(JNIEnv *env, jclass
 }
 
 /* 下载：0x9421 取总大小 → 0x9431 按 64KB 分块循环 → 完整字节数组 */
-JNIEXPORT jbyteArray JNICALL
-Java_com_shinemeow_app_GPhoto2Bridge_nativeDownloadNative(
-        JNIEnv *env, jclass clz, jint jHandle) {
-    (void) clz;
+static jbyteArray download_native_locked(JNIEnv *env, jint jHandle) {
     if (g_tfd < 0) return NULL;
     unsigned int handle = (unsigned int) jHandle;
 
@@ -1304,41 +1440,64 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeDownloadNative(
     return arr;
 }
 
+JNIEXPORT jbyteArray JNICALL
+Java_com_shinemeow_app_GPhoto2Bridge_nativeDownloadNative(
+        JNIEnv *env, jclass clz, jint jHandle) {
+    (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    jbyteArray arr = download_native_locked(env, jHandle);
+    pthread_mutex_unlock(&g_tx_lock);
+    return arr;
+}
+
 /* 事件消费（配对模式下 0x941c GetEventEx），维持会话健康 */
 JNIEXPORT jint JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeEventPollNative(JNIEnv *env, jclass clz) {
     (void) env; (void) clz;
-    if (g_tfd < 0) return -1;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return -1; }
     unsigned char *d = NULL; int dlen = 0;
     int r = pp_data_in2(g_tfd, 0x941c, g_ttid++, NULL, 0, &d, &dlen, NULL);
-    if (r == 0 && d) pending_collect(d, dlen, 1);   /* 保活消费的事件不丢：ObjectAdded 入缓冲 */
+    if (r == 0 && d) pending_collect(d, dlen, 1);
     free(d);
+    pthread_mutex_unlock(&g_tx_lock);
     return (r == 0) ? 0 : -2;
 }
 
-/* 预览：取对象 [offset, offset+maxLen) 的原始数据（内含 EXIF/TIFF 嵌入的缩略图
- * JPEG），Kotlin 侧扫描完整 JPEG 段（FFD8..FFD9）解码。配对模式下没有专门的
- * 缩略图指令——预览网格就是从首块数据里抠出完整 JPEG 段。 */
-JNIEXPORT jbyteArray JNICALL
-Java_com_shinemeow_app_GPhoto2Bridge_nativePreviewNative(
-        JNIEnv *env, jclass clz, jint jHandle, jint jOffset, jint jMaxLen) {
-    (void) clz;
+/* 预览/分块读：取对象 [offset, offset+maxLen) 的原始数据，64 位偏移支持 >=4GB 视频。 */
+static jbyteArray preview_native_locked(JNIEnv *env, jint jHandle, jlong jOffset, jint jMaxLen) {
     if (g_tfd < 0) return NULL;
+    if (jOffset < 0 || jMaxLen <= 0 || jMaxLen > 1024 * 1024) return NULL;
     unsigned int handle = (unsigned int) jHandle;
-    unsigned int offset = (unsigned int) jOffset;
+    unsigned long long offset = (unsigned long long) jOffset;
     unsigned int maxLen = (unsigned int) jMaxLen;
-    if (maxLen == 0 || maxLen > 1024u * 1024) return NULL;
-    unsigned int gp[5] = { handle, offset, 0, maxLen, 0 };
+    unsigned int gp[5] = {
+        handle,
+        (unsigned int) (offset & 0xffffffffull),
+        (unsigned int) (offset >> 32),
+        maxLen,
+        0
+    };
     unsigned char *gd = NULL; int gdlen = 0; unsigned int grc = 0;
     if (pp_data_in2(g_tfd, 0x9431, g_ttid++, gp, 5, &gd, &gdlen, &grc) != 0 || gdlen <= 0) {
-        LOGE("preview: 0x%08x@%u 失败 (rc=0x%04x len=%d)", handle, offset, grc, gdlen);
+        LOGE("preview: 0x%08x@%llu 失败 (rc=0x%04x len=%d)", handle, offset, grc, gdlen);
         free(gd);
         return NULL;
     }
     jbyteArray arr = (*env)->NewByteArray(env, (jsize) gdlen);
     if (arr) (*env)->SetByteArrayRegion(env, arr, 0, (jsize) gdlen, (jbyte *) gd);
     free(gd);
-    LOGI("preview: 0x%08x@%u 取回 %d B", handle, offset, gdlen);
+    LOGI("preview: 0x%08x@%llu 取回 %d B", handle, offset, gdlen);
+    return arr;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_shinemeow_app_GPhoto2Bridge_nativePreviewNative(
+        JNIEnv *env, jclass clz, jint jHandle, jlong jOffset, jint jMaxLen) {
+    (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    jbyteArray arr = preview_native_locked(env, jHandle, jOffset, jMaxLen);
+    pthread_mutex_unlock(&g_tx_lock);
     return arr;
 }
 
@@ -1346,17 +1505,20 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePreviewNative(
 JNIEXPORT jlong JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeObjectSizeNative(
         JNIEnv *env, jclass clz, jint jHandle) {
-    (void) clz;
-    if (g_tfd < 0) return -1;
+    (void) env; (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return -1; }
     unsigned int handle = (unsigned int) jHandle;
     unsigned char *d = NULL; int dlen = 0;
     if (pp_data_in2(g_tfd, 0x9421, g_ttid++, &handle, 1, &d, &dlen, NULL) != 0 || dlen < 8) {
         free(d);
+        pthread_mutex_unlock(&g_tx_lock);
         return -1;
     }
     unsigned long long sz = 0;
     memcpy(&sz, d, 8);
     free(d);
+    pthread_mutex_unlock(&g_tx_lock);
     return (jlong) sz;
 }
 
@@ -1426,10 +1588,12 @@ JNIEXPORT jint JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeDeleteNative(
         JNIEnv *env, jclass clz, jint jHandle) {
     (void) env; (void) clz;
-    if (g_tfd < 0) return -1;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return -1; }
     unsigned int handle = (unsigned int) jHandle;
     unsigned int rc = 0;
     int r = pp_cmd_in_rc(g_tfd, 0x100B, g_ttid++, &handle, 1, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     if (r == -1 || r == -2) {
         LOGE("delete: 0x%08x 传输失败 r=%d", handle, r);
         return -2;
@@ -1439,27 +1603,23 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeDeleteNative(
     return (jint) rc;
 }
 
-/* 对象写保护预检（0x1008 GetObjectInfo 前 8 字节：StorageID u32@0 /
- * ObjectFormat u16@4 / ProtectionStatus u16@6）。返回 1=受保护，0=未保护，
- * -1=未连接，-2=查询失败。删除前弹窗标注受保护张数用。 */
+/* 对象写保护预检 */
 JNIEXPORT jint JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeObjectProtectedNative(
         JNIEnv *env, jclass clz, jint jHandle) {
     (void) env; (void) clz;
-    if (g_tfd < 0) return -1;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return -1; }
     unsigned int handle = (unsigned int) jHandle;
     unsigned char *d = NULL; int dlen = 0;
     unsigned int rc = 0;
     int r = pp_data_in2(g_tfd, 0x1008, g_ttid++, &handle, 1, &d, &dlen, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     if (r != 0 || dlen < 8) {
-        // 诊断：r=-6=相机响应码非 OK（rc 即真实拒绝码，0x2005=不支持 0x1008）；
-        //      r=-3=无数据阶段；r=-4/-5=帧错位
         LOGI("prot: 0x%08x 查询失败 r=%d rc=0x%04x dlen=%d", handle, r, rc, dlen);
         free(d);
         return -2;
     }
-    // 诊断：前 16 字节原样落日志（确认 ProtectionStatus 的真实偏移，
-    // 尼康部分固件 ObjectInfo 头部与 PTP 标准有 ±字节差异）
     if (dlen >= 16) {
         LOGI("prot: 0x%08x dlen=%d head=%02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x",
             handle, dlen, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
@@ -1473,17 +1633,8 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeObjectProtectedNative(
     return (protection != 0) ? 1 : 0;
 }
 
-/* 存储容量（0x1004 → 0x1005 GetStorageInfo）：
- * 返回 "capacity|free|freeImages|label"，失败 NULL。
- * ⚠️ Z6 II 双卡槽：0x1004 返回 2 个 sid（0x00010000/0x00020000），
- * **空槽查询 0x1005 返回 0x2013 StoreNotAvailable**（实测）——遍历全部 sid，
- * 聚合所有可用存储（空槽自动跳过）；全部不可用才返回 NULL。
- * dataset 布局同 USB 侧：MaxCapacity u64@6 / FreeSpaceInBytes u64@14 /
- * FreeSpaceInImages u32@22 / StorageDescription PSTR@26。 */
-JNIEXPORT jstring JNICALL
-Java_com_shinemeow_app_GPhoto2Bridge_nativeStorageInfoNative(
-        JNIEnv *env, jclass clz) {
-    (void) clz;
+/* 存储容量（0x1004 → 0x1005 GetStorageInfo） */
+static jstring storage_info_native_locked(JNIEnv *env) {
     if (g_tfd < 0) return NULL;
     unsigned int sids[8]; int nsid = 0;
     if (g_nstorages > 0) {
@@ -1499,8 +1650,8 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeStorageInfoNative(
             return NULL;
         }
         unsigned int cnt = (unsigned int) (sd[0] | (sd[1] << 8) | (sd[2] << 16) | ((unsigned) sd[3] << 24));
-        if (cnt == 0 || sdlen < 4 + (int) cnt * 4) {
-            LOGI("stinfo: 0x1004 空数组 cnt=%u", cnt);
+        if (cnt == 0 || cnt > (unsigned int) ((sdlen - 4) / 4)) {
+            LOGI("stinfo: 0x1004 异常数组 cnt=%u sdlen=%d", cnt, sdlen);
             free(sd); return NULL;
         }
         for (unsigned int i = 0; i < cnt && nsid < 8; i++)
@@ -1509,8 +1660,9 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeStorageInfoNative(
         LOGI("stinfo: 0x1004 cnt=%u sid0=0x%08x", cnt, sids[0]);
         free(sd);
     }
-    /* 遍历全部存储：聚合可用槽（Z6 II 空槽 0x2013，跳过） */
+    /* 遍历全部存储：聚合可用槽（Z6 II 空槽 0x2013，跳过）；0xFFFFFFFF 为 PTP 未知剩余张数 */
     unsigned long long capBytes = 0, freeBytes = 0, freeImages = 0;
+    int hasValidImages = 0;
     char label[64] = {0};
     int hit = 0;
     for (int i = 0; i < nsid; i++) {
@@ -1526,17 +1678,21 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeStorageInfoNative(
         memcpy(&cap, d + 6, 8);
         memcpy(&fr, d + 14, 8);
         unsigned int fimg = (unsigned int) (d[22] | (d[23] << 8) | (d[24] << 16) | ((unsigned) d[25] << 24));
-        capBytes += cap; freeBytes += fr; freeImages += fimg;
+        capBytes += cap; freeBytes += fr;
+        if (fimg != 0xFFFFFFFFu) { freeImages += fimg; hasValidImages = 1; }
         hit++;
         LOGI("stinfo: 0x1005 sid=0x%08x ok dlen=%d cap=%llu free=%llu imgs=%u",
              sids[i], dlen, cap, fr, fimg);
-        /* StorageDescription PSTR@26：u8 长度 + UTF-16LE 字符（取首个非空标签） */
+        /* StorageDescription PSTR@26：u8 长度 + UTF-16LE 字符（遇 NUL 停，过滤 '|'） */
         if (label[0] == '\0' && dlen > 27 && dlen >= 27 + 2 * d[26]) {
             int n = d[26], si = 0;
             for (int j = 0; j < n && si < (int) sizeof(label) - 1; j++) {
                 unsigned char c = d[27 + j * 2];
-                label[si++] = (c >= 0x20 && c < 0x7f) ? (char) c : ' ';
+                unsigned char hi = d[27 + j * 2 + 1];
+                if (c == 0 && hi == 0) break;
+                if (hi == 0 && c >= 0x20 && c < 0x7f && c != '|') label[si++] = (char) c;
             }
+            label[si] = '\0';
         }
         free(d);
     }
@@ -1545,59 +1701,68 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeStorageInfoNative(
         return NULL;
     }
     char out[160];
-    snprintf(out, sizeof(out), "%llu|%llu|%llu|%s",
-             capBytes, freeBytes, freeImages, label);
-    LOGI("storage: cap=%llu free=%llu imgs=%llu label=%s (hit=%d/%d)",
-         capBytes, freeBytes, freeImages, label, hit, nsid);
+    long long imgsOut = hasValidImages ? (long long) freeImages : -1LL;
+    snprintf(out, sizeof(out), "%llu|%llu|%lld|%s",
+             capBytes, freeBytes, imgsOut, label);
+    LOGI("storage: cap=%llu free=%llu imgs=%lld label=%s (hit=%d/%d)",
+         capBytes, freeBytes, imgsOut, label, hit, nsid);
     return (*env)->NewStringUTF(env, out);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_shinemeow_app_GPhoto2Bridge_nativeStorageInfoNative(
+        JNIEnv *env, jclass clz) {
+    (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    jstring js = storage_info_native_locked(env);
+    pthread_mutex_unlock(&g_tx_lock);
+    return js;
 }
 
 /* ==================== 拍照控制（任务 5） ==================== */
 
-/* 标准快门（0x100E InitiateCapture [0,0]）：照片进存储卡（决策：USB/Wi-Fi
- * 同用 0x100E，不走 ZENCHE 的 0x9207 SDRAM 路径）。
- * 返回：0x2001=已触发；其他=相机拒绝码（0x2019=DeviceBusy 等）；-1=未连接；-2=传输失败。 */
 JNIEXPORT jint JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeCaptureNative(
         JNIEnv *env, jclass clz) {
-    (void) clz;
-    if (g_tfd < 0) return -1;
+    (void) env; (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return -1; }
     unsigned int p[2] = {0, 0};
     unsigned int rc = 0;
     int r = pp_cmd_in_rc(g_tfd, 0x100E, g_ttid++, p, 2, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     LOGI("capture: 0x100E r=%d rc=0x%04x", r, rc);
     if (r == -2 || r == -5) return -2;
     if (r != 0) return (r == -6) ? (int) rc : -2;
     return (int) rc;
 }
 
-/* 直接快门（0x9207 尼康 CaptureRecInSdram，参数 [af, sdram]）：
- * af=0 不做 AF 直接释放快门；sdram=0 照片进存储卡。af=1 时相机先 AF 合焦后拍。
- * 返回：0x2001=已触发；其他=相机拒绝码；-1=未连接；-2=传输失败。 */
 JNIEXPORT jint JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeCapture2Native(
         JNIEnv *env, jclass clz, jint jAf, jint jSdram) {
-    (void) clz;
-    if (g_tfd < 0) return -1;
+    (void) env; (void) clz;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return -1; }
     unsigned int p[2] = {(unsigned int) jAf, (unsigned int) jSdram};
     unsigned int rc = 0;
     int r = pp_cmd_in_rc(g_tfd, 0x9207, g_ttid++, p, 2, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     LOGI("capture2: 0x9207 af=%d sdram=%d r=%d rc=0x%04x", jAf, jSdram, r, rc);
     if (r == -2 || r == -5) return -2;
     if (r != 0) return (r == -6) ? (int) rc : -2;
     return (int) rc;
 }
 
-/* 读设备属性（0x1015 GetDevicePropValue）：原始 LE 字节。
- * 返回 jbyteArray（u16 属性 2 字节 / u32 属性 4 字节）；失败 NULL（相机拒绝码打日志）。 */
 JNIEXPORT jbyteArray JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeGetPropNative(
         JNIEnv *env, jclass clz, jint jProp) {
     (void) clz;
-    if (g_tfd < 0) return NULL;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return NULL; }
     unsigned int p[1] = {(unsigned int) jProp};
     unsigned char *d = NULL; int dlen = 0; unsigned int rc = 0;
     int r = pp_data_in2(g_tfd, 0x1015, g_ttid++, p, 1, &d, &dlen, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     if (r != 0 || dlen < 1) {
         LOGI("getprop: 0x%04x r=%d rc=0x%04x dlen=%d", (unsigned) jProp, r, rc, dlen);
         free(d);
@@ -1610,37 +1775,30 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeGetPropNative(
     return out;
 }
 
-/* 写设备属性（0x1016 SetDevicePropValue，data-out 相位）。
- * 返回：0x2001=OK；其他=相机拒绝码（0x2005/0x200A/0x200F/0x201C/0x201D=
- * 属性不兼容，上层走回退链）；-1=未连接；-2=传输失败。 */
 JNIEXPORT jint JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeSetPropNative(
         JNIEnv *env, jclass clz, jint jProp, jbyteArray jValue) {
     (void) clz;
-    if (g_tfd < 0) return -1;
     jsize n = (*env)->GetArrayLength(env, jValue);
-    /* 64 字节余量：0x5011 DateTime 是 **UTF-16 字符串**（15 字符 = 30B + 结尾 00 00 = 32B），
-     * 原来的 16 字节上限会直接把校时写成 -2（2026-10-21 踩到：rc=0xfffe）。 */
     if (n < 1 || n > 64) return -2;
     unsigned char val[64];
     (*env)->GetByteArrayRegion(env, jValue, 0, n, (jbyte *) val);
     unsigned int p[1] = {(unsigned int) jProp};
     unsigned int rc = 0;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return -1; }
     int r = pp_data_out(g_tfd, 0x1016, g_ttid++, p, 1, val, n, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     LOGI("setprop: 0x%04x n=%d r=%d rc=0x%04x", (unsigned) jProp, n, r, rc);
     if (r == -1 || r == -2 || r == -5) return -2;
     if (r != 0) return (r == -6) ? (int) rc : -2;
     return (int) rc;
 }
 
-/* 通用 data-out 事务（R16 探针）：任意 opcode + IN 参数 + data-out 负载。
- * 0x952A UpdateClockData（10 字节负载）这类"非属性写入"只能走这里。
- * 返回 [rc:le32]；未连接返回 NULL。⚠️ 仅 Wi-Fi 侧（pp_data_out）。 */
 JNIEXPORT jbyteArray JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeRawDataOutNative(
         JNIEnv *env, jclass clz, jint jOp, jintArray jParams, jbyteArray jData) {
     (void) clz;
-    if (g_tfd < 0) return NULL;
     jsize np = jParams ? (*env)->GetArrayLength(env, jParams) : 0;
     if (np > 8) np = 8;
     unsigned int p[8];
@@ -1658,7 +1816,10 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeRawDataOutNative(
         (*env)->GetByteArrayRegion(env, jData, 0, dn, (jbyte *) data);
     }
     unsigned int rc = 0;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); free(data); return NULL; }
     int r = pp_data_out(g_tfd, (unsigned short) jOp, g_ttid++, p, np, data, dn, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     free(data);
     LOGI("rawdataout: 0x%04x np=%d dn=%d r=%d rc=0x%04x", (unsigned) jOp, np, dn, r, rc);
     if (r == -1) return NULL;
@@ -1670,20 +1831,16 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeRawDataOutNative(
     return out;
 }
 
-/* T2 能力查询（GetDevicePropDesc）：返回 DevicePropDesc 原始数据字节。
- * 布局（PTP 标准）：PropCode u16 / DataType u16 / GetSet u8 / FactoryDefault(dt) /
- * Current(dt) / FormFlag u8 / [Range: min,max,step 各 dt] 或 [Enum: u16 count + N×dt]。
- * ⚠️ Wi-Fi 固件实证（Z 传 pcap tid=50-57）：查询用 **0x1014**（与 GetObjectInfo 同码，
- * 固件按参数语义分派——prop code → PropDesc / object handle → ObjectInfo）；
- * 0x101B 在 Wi-Fi 被 0x2006 拒绝。NULL = 失败。 */
 JNIEXPORT jbyteArray JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativePropDescNative(
         JNIEnv *env, jclass clz, jint jProp) {
     (void) clz;
-    if (g_tfd < 0) return NULL;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return NULL; }
     unsigned int p[1] = {(unsigned int) jProp};
     unsigned char *d = NULL; int dlen = 0; unsigned int rc = 0;
     int r = pp_data_in2(g_tfd, 0x1014, g_ttid++, p, 1, &d, &dlen, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     if (r != 0 || dlen < 6) {
         LOGI("propdesc: 0x%04x r=%d rc=0x%04x dlen=%d", (unsigned) jProp, r, rc, dlen);
         free(d);
@@ -1701,9 +1858,11 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativePropDescNative(
 /* 无数据指令的通用封装：返回 0x2001=OK，其他=相机拒绝码，-1=未连接，-2=传输失败 */
 static jint cmd_rc_jni(JNIEnv *env, unsigned short op, unsigned int *params, int nparams) {
     (void) env;
-    if (g_tfd < 0) return -1;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return -1; }
     unsigned int rc = 0;
     int r = pp_cmd_in_rc(g_tfd, op, g_ttid++, params, nparams, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     if (r == -1 || r == -2) return -2;
     if (r != 0) return (r == -6) ? (int) rc : -2;
     return (int) rc;
@@ -1719,13 +1878,14 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeEndLiveViewNative(JNIEnv *env, jclass
     return cmd_rc_jni(env, 0x9202, NULL, 0);
 }
 
-/* 取一帧取景图（0x9203 data-in）：返回原始字节（JPEG 截取在 Kotlin 侧做） */
 JNIEXPORT jbyteArray JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeLiveViewFrameNative(JNIEnv *env, jclass clz) {
     (void) clz;
-    if (g_tfd < 0) return NULL;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return NULL; }
     unsigned char *d = NULL; int dlen = 0;
     int r = pp_data_in2(g_tfd, 0x9203, g_ttid++, NULL, 0, &d, &dlen, NULL);
+    pthread_mutex_unlock(&g_tx_lock);
     if (r != 0 || dlen < 2) { free(d); return NULL; }
     jbyteArray out = (*env)->NewByteArray(env, dlen);
     if (!out) { free(d); return NULL; }
@@ -1734,15 +1894,14 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeLiveViewFrameNative(JNIEnv *env, jcla
     return out;
 }
 
-/* 取一帧取景图（0x9428 GetLiveViewImgEx，R5 优先路径）：返回原始字节，
- * 布局与 0x9203 同构（[元数据头][JPEG]，parseLvHeader 兼容）。
- * Z6 II Wi-Fi pcap 3048 帧实证全程 0x9428；失败 NULL（上层锁存回退 0x9203）。 */
 JNIEXPORT jbyteArray JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeLiveViewFrameExNative(JNIEnv *env, jclass clz) {
     (void) clz;
-    if (g_tfd < 0) return NULL;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return NULL; }
     unsigned char *d = NULL; int dlen = 0;
     int r = pp_data_in2(g_tfd, 0x9428, g_ttid++, NULL, 0, &d, &dlen, NULL);
+    pthread_mutex_unlock(&g_tx_lock);
     if (r != 0 || dlen < 2) { free(d); return NULL; }
     jbyteArray out = (*env)->NewByteArray(env, dlen);
     if (!out) { free(d); return NULL; }
@@ -1799,7 +1958,6 @@ JNIEXPORT jbyteArray JNICALL
 Java_com_shinemeow_app_GPhoto2Bridge_nativeRawOpNative(
         JNIEnv *env, jclass clz, jint jOp, jintArray jParams) {
     (void) clz;
-    if (g_tfd < 0) return NULL;
     jsize n = jParams ? (*env)->GetArrayLength(env, jParams) : 0;
     if (n > 8) n = 8;                                  /* PTP 参数上限远小于此，防越界 */
     unsigned int p[8];
@@ -1810,8 +1968,11 @@ Java_com_shinemeow_app_GPhoto2Bridge_nativeRawOpNative(
         (*env)->ReleaseIntArrayElements(env, jParams, tmp, JNI_ABORT);
     }
     unsigned char *d = NULL; int dlen = 0; unsigned int rc = 0;
+    pthread_mutex_lock(&g_tx_lock);
+    if (g_tfd < 0) { pthread_mutex_unlock(&g_tx_lock); return NULL; }
     int r = pp_data_in2(g_tfd, (unsigned short) jOp, g_ttid++,
                         n ? p : NULL, (int) n, &d, &dlen, &rc);
+    pthread_mutex_unlock(&g_tx_lock);
     /* r==-3 表示没有 Data 阶段（设备直接回 OpResponse），这是正常的"无返回体"命令，
      * 此时 rc 已在 pp_data_in2 内填好；只有 -1/-4/-5 才是真传输故障。 */
     if (r == -1 || r == -4 || r == -5) { free(d); d = NULL; dlen = 0; }

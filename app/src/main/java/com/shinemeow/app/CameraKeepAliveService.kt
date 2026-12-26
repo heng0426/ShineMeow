@@ -21,14 +21,14 @@ class CameraKeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val ch = NotificationChannel(
-            CHANNEL_ID, "相机连接保持", NotificationManager.IMPORTANCE_LOW
-        ).apply { setShowBadge(false) }
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-            .createNotificationChannel(ch)
+        ensureChannel(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("已连接相机")
@@ -36,35 +36,59 @@ class CameraKeepAliveService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .build()
-        if (Build.VERSION.SDK_INT >= 29)
-            // connectedDevice（相机=外设）而非 dataSync：Android 15+ 对 dataSync 类型有
-            // 6 小时/24h 累计上限，超时系统会直接停服务；connectedDevice 无时限。
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        else
-            startForeground(NOTIF_ID, notif)
-        return START_STICKY
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        } catch (t: Throwable) {
+            // Android 12+ 后台自动重连或权限变化时可能抛 ForegroundServiceStartNotAllowedException/SecurityException
+            AppLog.w("KeepAlive", "startForeground 受限，降级停止保活服务: ${t.message}")
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     companion object {
         private const val CHANNEL_ID = "camera_keepalive"
         private const val NOTIF_ID = 1
         private const val PROGRESS_NOTIF_ID = 2
+        @Volatile private var channelReady = false
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, CameraKeepAliveService::class.java))
-        }
-
-        fun stop(context: Context) {
-            context.stopService(Intent(context, CameraKeepAliveService::class.java))
-        }
-
-        /** 下载进行中：进度通知（与保活通知共存，不同 id）。 */
-        fun notifyProgress(context: Context, text: String) {
+        private fun ensureChannel(context: Context) {
+            if (channelReady) return
             val ch = NotificationChannel(
                 CHANNEL_ID, "相机连接保持", NotificationManager.IMPORTANCE_LOW
             ).apply { setShowBadge(false) }
             (context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                .createNotificationChannel(ch)   // 幂等；服务未启动时也保渠道存在
+                .createNotificationChannel(ch)
+            channelReady = true
+        }
+
+        fun start(context: Context) {
+            try {
+                context.startForegroundService(Intent(context, CameraKeepAliveService::class.java))
+            } catch (t: Throwable) {
+                // Android 12+ 在后台启动前台服务会抛 ForegroundServiceStartNotAllowedException，不能崩溃
+                AppLog.w("KeepAlive", "无法在后台拉起保活服务（已忽略）: ${t.message}")
+            }
+        }
+
+        fun stop(context: Context) {
+            try {
+                context.stopService(Intent(context, CameraKeepAliveService::class.java))
+            } catch (_: Throwable) {}
+        }
+
+        /** 下载进行中：进度通知（与保活通知共存，不同 id）。 */
+        fun notifyProgress(context: Context, text: String) {
+            ensureChannel(context)
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("下载中")
@@ -84,11 +108,7 @@ class CameraKeepAliveService : Service() {
 
         /** 队列完成：结果通知（可滑动清除）。 */
         fun notifyDone(context: Context, text: String) {
-            val ch = NotificationChannel(
-                CHANNEL_ID, "相机连接保持", NotificationManager.IMPORTANCE_LOW
-            ).apply { setShowBadge(false) }
-            (context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                .createNotificationChannel(ch)
+            ensureChannel(context)
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("下载完成")
