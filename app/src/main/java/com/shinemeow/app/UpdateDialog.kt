@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.DialogProperties
 import com.shinemeow.app.update.UpdateManifest
 import com.shinemeow.app.update.UpdateState
+import com.shinemeow.app.update.formatUpdateProgressBytes
 import com.shinemeow.app.update.formatUpdateSize
 
 /**
@@ -135,7 +136,7 @@ internal fun MainActivity.UpdateDialog(
                             trackColor = cs.surfaceVariant,
                         )
                         Text(
-                            "${formatUpdateSize(state.downloadedBytes)} / ${formatUpdateSize(state.totalBytes)} · ${state.progress}%",
+                            "${formatUpdateProgressBytes(state.downloadedBytes)} / ${formatUpdateSize(state.totalBytes)} · ${state.progress}%",
                             style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurfaceVariant,
                         )
@@ -214,6 +215,47 @@ internal fun MainActivity.UpdateDialog(
             dismissButton = {
                 TextButton(onClick = onClose) {
                     Text("取消", color = cs.onSurfaceVariant)
+                }
+            },
+        )
+
+        is UpdateState.ReadyToInstall -> AlertDialog(
+            properties = dialogProps,
+            modifier = dialogModifier,
+            containerColor = Color.Transparent,
+            onDismissRequest = onLater,
+            title = {
+                Text(
+                    "安装包已就绪 ${state.manifest.versionName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurface,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpec.UPDATE_DIALOG_GAP)) {
+                    Text(
+                        "已完成下载与签名校验，点击立即启动系统安装。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
+                    )
+                    if (hasActiveTask) {
+                        Text(
+                            "当前有传输或录像正在进行，安装更新会重启应用并中断任务。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = UiSpec.amber(dark),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onInstall(state.manifest) }) {
+                    Text("立即安装", color = accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onLater) {
+                    Text("稍后", color = cs.onSurfaceVariant)
                 }
             },
         )

@@ -7,11 +7,13 @@ import com.shinemeow.app.AppLog
 import com.shinemeow.app.update.ApkInstaller.findActivity
 import java.lang.ref.WeakReference
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -46,6 +48,9 @@ sealed interface UpdateState {
     /** 缺"安装未知应用"授权；授权返回后自动继续 */
     data class NeedsPermission(val manifest: UpdateManifest) : UpdateState
 
+    /** 后台下载校验已完成，等待应用回到前台再拉起系统安装器（规避 Android 10+ BAL 拦截） */
+    data class ReadyToInstall(val manifest: UpdateManifest) : UpdateState
+
     /** 已通过前台 Activity 拉起系统安装器，等待 onResume 判定结果 */
     data class Installing(val manifest: UpdateManifest) : UpdateState
 
@@ -70,6 +75,9 @@ object UpdateManager {
     private var activeJob: Job? = null
     private var autoCheckJob: Job? = null
     private var currentActivityRef: WeakReference<Activity>? = null
+    private val jobToken = AtomicLong(0L)
+    @Volatile private var isAppForeground = true
+    @Volatile private var startupMessageConsumed = false
 
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -128,6 +136,10 @@ object UpdateManager {
         if (currentActivityRef?.get() === activity) {
             currentActivityRef = null
         }
+    }
+
+    fun onAppForegroundChanged(foreground: Boolean) {
+        isAppForeground = foreground
     }
 
     // ---- 启动静默检查（24h 节流，仅点亮角标，不弹窗打断） ----
@@ -190,11 +202,15 @@ object UpdateManager {
         val repo = repository ?: return
 
         autoCheckJob?.cancel()
-        activeJob?.cancel()
+        val prevJob = activeJob
+        val token = jobToken.incrementAndGet()
+        _state.value = UpdateState.Checking
         activeJob = scope.launch {
-            _state.value = UpdateState.Checking
+            prevJob?.cancelAndJoin()
+            if (token != jobToken.get()) return@launch
             try {
                 val result = repo.check()
+                if (token != jobToken.get()) return@launch
                 UpdateStore.markChecked(appContext)
                 when (result) {
                     is UpdateRepository.CheckResult.UpToDate -> {
@@ -216,8 +232,11 @@ object UpdateManager {
                         UpdateStore.saveKnownManifest(appContext, manifest)
                         _known.value = manifest
                         lastManifest = manifest
-                        val cached = ApkInstaller.cachedApkFile(appContext)
-                        _manualReady.value = cached.isFile && cached.length() == manifest.sizeBytes
+                        val cached = withContext(Dispatchers.IO) {
+                            ApkInstaller.cachedApkFile(appContext).let { it.isFile && it.length() == manifest.sizeBytes }
+                        }
+                        if (token != jobToken.get()) return@launch
+                        _manualReady.value = cached
                         _progressHidden.value = false
                         _state.value = UpdateState.Available(manifest)
                     }
@@ -225,6 +244,7 @@ object UpdateManager {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                if (token != jobToken.get()) return@launch
                 AppLog.w("Update", "手动检查更新失败: ${t.message}")
                 _state.value = UpdateState.Failed(
                     t.message ?: "检查更新失败，请稍后重试",
@@ -238,6 +258,7 @@ object UpdateManager {
     fun openAvailable(manifest: UpdateManifest) {
         val current = _state.value
         if (current is UpdateState.Working || current is UpdateState.Checking) return
+        autoCheckJob?.cancel()
         lastManifest = manifest
         _progressHidden.value = false
         _state.value = UpdateState.Available(manifest)
@@ -283,11 +304,16 @@ object UpdateManager {
         )
 
         autoCheckJob?.cancel()
-        activeJob?.cancel()
+        val prevJob = activeJob
+        val token = jobToken.incrementAndGet()
         activeJob = scope.launch {
+            // 等待上一个下载/导出任务彻底退出并关闭文件句柄后再动 .part，杜绝双任务并发写坏文件
+            prevJob?.cancelAndJoin()
+            if (token != jobToken.get()) return@launch
             try {
                 // 复用任何本地包前都重跑完整四重校验（绝不只信文件大小）
                 val cached = repo.verifyCached(manifest)
+                if (token != jobToken.get()) return@launch
                 val apk = if (cached != null) {
                     AppLog.i("Update", "复用本地已校验安装包 ${cached.name}")
                     cached
@@ -303,29 +329,34 @@ object UpdateManager {
                     repo.downloadAndVerify(
                         manifest = manifest,
                         onProgress = { percent, downloaded, total ->
-                            _state.value = UpdateState.Working(
-                                manifest = manifest,
-                                progress = percent,
-                                phase = "正在下载",
-                                downloadedBytes = downloaded,
-                                totalBytes = total,
-                                canCancel = true,
-                            )
+                            if (token == jobToken.get()) {
+                                _state.value = UpdateState.Working(
+                                    manifest = manifest,
+                                    progress = percent,
+                                    phase = "正在下载",
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total,
+                                    canCancel = true,
+                                )
+                            }
                         },
                         onVerify = {
-                            _progressHidden.value = false
-                            _state.value = UpdateState.Working(
-                                manifest = manifest,
-                                progress = 100,
-                                phase = "正在校验",
-                                downloadedBytes = manifest.sizeBytes,
-                                totalBytes = manifest.sizeBytes,
-                                canCancel = false,
-                            )
+                            if (token == jobToken.get()) {
+                                _progressHidden.value = false
+                                _state.value = UpdateState.Working(
+                                    manifest = manifest,
+                                    progress = 100,
+                                    phase = "正在校验",
+                                    downloadedBytes = manifest.sizeBytes,
+                                    totalBytes = manifest.sizeBytes,
+                                    canCancel = false,
+                                )
+                            }
                         },
                     )
                 }
 
+                if (token != jobToken.get()) return@launch
                 _manualReady.value = true
                 _progressHidden.value = false
 
@@ -336,19 +367,30 @@ object UpdateManager {
                 }
 
                 val launchContext = resolveLaunchContext(activityContext)
-                UpdateStore.setPendingInstall(appContext, manifest.versionCode)
+                // Android 10+ 后台 startActivity 会被 BAL 静默丢弃且不抛异常；
+                // 应用不在前台时暂驻 ReadyToInstall，待回到前台在 onAppResumed 中立刻拉起安装器。
+                if (!isAppForeground || launchContext !is Activity) {
+                    AppLog.i("Update", "安装包已在后台就绪，等待切回前台后拉起系统安装器")
+                    _state.value = UpdateState.ReadyToInstall(manifest)
+                    return@launch
+                }
+
+                withContext(Dispatchers.IO) { UpdateStore.setPendingInstall(appContext, manifest.versionCode) }
+                if (token != jobToken.get()) return@launch
                 _state.value = UpdateState.Installing(manifest)
                 ApkInstaller.openWithSystemInstaller(launchContext, apk)
             } catch (ce: CancellationException) {
-                if (_state.value is UpdateState.Working) {
+                if (token == jobToken.get() && _state.value is UpdateState.Working) {
                     _state.value = UpdateState.Idle
+                    _progressHidden.value = false
                 }
-                _progressHidden.value = false
                 throw ce
             } catch (t: Throwable) {
+                if (token != jobToken.get()) return@launch
                 _progressHidden.value = false
                 val canExport = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                     runCatching { repo.verifyCached(manifest) != null }.getOrDefault(false)
+                if (token != jobToken.get()) return@launch
                 _manualReady.value = canExport
                 _state.value = UpdateState.Failed(
                     message = t.message ?: "更新失败，请重试",
@@ -360,6 +402,7 @@ object UpdateManager {
     }
 
     fun cancelDownload() {
+        jobToken.incrementAndGet()
         val job = activeJob
         activeJob = null
         job?.cancel()
@@ -382,16 +425,22 @@ object UpdateManager {
     /**
      * 回到前台时统一收口：
      * 1. NeedsPermission → 授权已给则自动继续；
-     * 2. Installing → 以版本号自证成败，不再依赖 BroadcastReceiver 回调，消除 MIUI/HyperOS 误报与卡死。
+     * 2. ReadyToInstall → 后台下载校验已完成，现在已在前台，直接拉起系统安装器；
+     * 3. Installing → 以版本号自证成败。
      */
     fun onAppResumed(activity: Activity) {
         if (!::appContext.isInitialized) return
+        isAppForeground = true
         attachActivity(activity)
         when (val current = _state.value) {
             is UpdateState.NeedsPermission -> {
                 if (ApkInstaller.canInstall(appContext)) {
                     installAfterPermission(activity)
                 }
+            }
+
+            is UpdateState.ReadyToInstall -> {
+                startUpdateFlow(current.manifest, activity)
             }
 
             is UpdateState.Installing -> {
@@ -415,6 +464,8 @@ object UpdateManager {
     fun installManually() {
         if (!::appContext.isInitialized) return
         val repo = repository ?: return
+        val current = _state.value
+        if (current is UpdateState.Working || current is UpdateState.Checking || current is UpdateState.Installing) return
         val manifest = lastManifest ?: _known.value
         if (manifest == null) {
             check()
@@ -425,29 +476,34 @@ object UpdateManager {
             _messages.tryEmit("Android 9 不支持导出安装包，请直接点击「立即更新」")
             return
         }
-        if (_state.value is UpdateState.Working) return
 
-        activeJob?.cancel()
+        val prevJob = activeJob
+        val token = jobToken.incrementAndGet()
+        _progressHidden.value = false
+        _state.value = UpdateState.Working(
+            manifest = manifest,
+            progress = 100,
+            phase = "正在导出安装包",
+            downloadedBytes = manifest.sizeBytes,
+            totalBytes = manifest.sizeBytes,
+            canCancel = false,
+        )
         activeJob = scope.launch {
-            _progressHidden.value = false
-            _state.value = UpdateState.Working(
-                manifest = manifest,
-                progress = 100,
-                phase = "正在导出安装包",
-                downloadedBytes = manifest.sizeBytes,
-                totalBytes = manifest.sizeBytes,
-                canCancel = false,
-            )
+            prevJob?.cancelAndJoin()
+            if (token != jobToken.get()) return@launch
             try {
                 val apk = repo.verifyCached(manifest)
+                if (token != jobToken.get()) return@launch
                 if (apk == null) {
                     _manualReady.value = false
                     _state.value = UpdateState.Failed("本地安装包已失效，请重新下载", manifest)
                     return@launch
                 }
                 val saved = ApkExporter.exportToDownloads(appContext, apk, manifest.versionName)
+                if (token != jobToken.get()) return@launch
                 if (saved != null) {
-                    UpdateStore.setPendingInstall(appContext, manifest.versionCode)
+                    withContext(Dispatchers.IO) { UpdateStore.setPendingInstall(appContext, manifest.versionCode) }
+                    if (token != jobToken.get()) return@launch
                     _state.value = UpdateState.Idle
                     _messages.tryEmit("已保存到 $saved，请在文件管理中点击安装")
                 } else {
@@ -456,6 +512,7 @@ object UpdateManager {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                if (token != jobToken.get()) return@launch
                 _state.value = UpdateState.Failed(t.message ?: "导出失败，请重试", manifest)
             }
         }
@@ -483,34 +540,40 @@ object UpdateManager {
 
     // ---- 与安装结果的交接 ----
 
-    /** 启动时消费一次升级结果；清理缓存放在 IO 线程执行 */
+    /** 进程启动时消费一次升级结果（加一次性守卫，避免 Activity 配置变更重建误清 pendingInstall） */
     suspend fun consumeStartupMessage(): String? {
+        if (startupMessageConsumed) return null
+        startupMessageConsumed = true
         val repo = repository ?: return null
         val pending = UpdateStore.pendingInstall(appContext)
         if (pending <= 0L) return null
         val current = repo.currentVersionCode()
         if (current >= pending) {
-            UpdateStore.clearAfterUpgradeSuccess(appContext)
+            withContext(Dispatchers.IO) {
+                UpdateStore.clearAfterUpgradeSuccess(appContext)
+                repo.clearDownloadCache()
+            }
             _skippedVersion.value = -1L
             _known.value = null
             _manualReady.value = false
-            withContext(Dispatchers.IO) { repo.clearDownloadCache() }
             val name = repo.currentVersionName()
             AppLog.i("Update", "覆盖升级完成 current=$name($current)")
             return if (name.isNotBlank()) "已更新到 $name" else "应用更新完成"
         }
-        UpdateStore.clearPendingInstall(appContext)
+        withContext(Dispatchers.IO) { UpdateStore.clearPendingInstall(appContext) }
         return null
     }
 
     private fun finishSuccessInPlace() {
         val repo = repository ?: return
-        UpdateStore.clearAfterUpgradeSuccess(appContext)
         _skippedVersion.value = -1L
         _known.value = null
         _manualReady.value = false
         _state.value = UpdateState.Idle
-        scope.launch(Dispatchers.IO) { repo.clearDownloadCache() }
+        scope.launch(Dispatchers.IO) {
+            UpdateStore.clearAfterUpgradeSuccess(appContext)
+            repo.clearDownloadCache()
+        }
         val name = repo.currentVersionName()
         AppLog.i("Update", "前台返回确认覆盖升级完成 current=$name")
         _messages.tryEmit(if (name.isNotBlank()) "已更新到 $name" else "应用更新完成")
@@ -533,7 +596,7 @@ object UpdateManager {
     ): Boolean {
         if (!enabled) return false
         if (lastCheckAt <= 0L) return true
-        return nowMs - lastCheckAt >= intervalMs
+        return nowMs < lastCheckAt || nowMs - lastCheckAt >= intervalMs
     }
 
     internal fun hasUnseenUpdate(
@@ -555,6 +618,7 @@ object UpdateManager {
         is UpdateState.Available -> true
         is UpdateState.Working -> !progressHidden
         is UpdateState.NeedsPermission -> true
+        is UpdateState.ReadyToInstall -> true
         is UpdateState.Failed -> state.manifest != null
         else -> false
     }
@@ -563,5 +627,11 @@ object UpdateManager {
 internal fun formatUpdateSize(bytes: Long): String {
     if (bytes <= 0L) return "未知大小"
     val mb = bytes / 1024.0 / 1024.0
+    return String.format(Locale.CHINA, "%.1f MB", mb)
+}
+
+/** 进度条已下载字节格式化：0 字节显示 `0.0 MB`，避免初始出现「未知大小 / 22.0 MB · 0%」 */
+internal fun formatUpdateProgressBytes(bytes: Long): String {
+    val mb = bytes.coerceAtLeast(0L) / 1024.0 / 1024.0
     return String.format(Locale.CHINA, "%.1f MB", mb)
 }

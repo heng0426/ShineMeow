@@ -7,7 +7,9 @@ import android.net.NetworkCapabilities
 import com.shinemeow.app.AppLog
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
 import java.net.URL
+import java.util.Locale
 
 /**
  * 升级专用 HTTP 连接工具：解决拾影喵连相机 Wi-Fi AP 后的进程级网络绑定冲突。
@@ -21,6 +23,32 @@ internal object UpdateHttp {
 
     private const val MAX_REDIRECTS = 5
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+    private val TRUSTED_HOST_SUFFIXES = listOf("github.com", "githubusercontent.com")
+    private val IPV4_PATTERN = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+
+    /** 校验主机是否为允许访问的公网域名（GitHub 官方域或显式配置的 HTTPS 镜像域），拒绝内网/IP 字面量 */
+    internal fun isAllowedHost(host: String?, extraAllowedHosts: Set<String> = emptySet()): Boolean {
+        val h = host?.trim()?.lowercase(Locale.US)?.trimEnd('.') ?: return false
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".local") || h.endsWith(".localhost")) return false
+        if (h.contains(':') || IPV4_PATTERN.matches(h)) return false
+        if (TRUSTED_HOST_SUFFIXES.any { h == it || h.endsWith(".$it") }) return true
+        return extraAllowedHosts.any { allowed ->
+            val a = allowed.trim().lowercase(Locale.US).trimEnd('.')
+            a.isNotEmpty() && (h == a || h.endsWith(".$a"))
+        }
+    }
+
+    /** 从一组 URL 中提取合法的非内网 HTTPS 域名集合，供重定向白名单放行镜像域 */
+    internal fun extractAllowedHosts(urls: Iterable<String>): Set<String> = buildSet {
+        for (raw in urls) {
+            val u = runCatching { URL(raw.trim()) }.getOrNull() ?: continue
+            if (!u.protocol.equals("https", ignoreCase = true)) continue
+            val h = u.host?.trim()?.lowercase(Locale.US)?.trimEnd('.') ?: continue
+            if (h.isEmpty() || h == "localhost" || h.endsWith(".local") || h.endsWith(".localhost")) continue
+            if (h.contains(':') || IPV4_PATTERN.matches(h)) continue
+            add(h)
+        }
+    }
 
     /** 供启动静默检查前置判断：当前是否大概率具备公网连接 */
     fun hasLikelyInternet(context: Context): Boolean {
@@ -55,14 +83,22 @@ internal object UpdateHttp {
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
         headers: Map<String, String>,
+        extraAllowedHosts: Set<String> = emptySet(),
     ): HttpURLConnection {
         val network = context?.let { selectBypassNetwork(it) }
-        var currentUrl = url
+        var currentUrl = url.trim()
         repeat(MAX_REDIRECTS + 1) { hop ->
-            if (!currentUrl.startsWith("https://")) {
+            val parsed = try {
+                URL(currentUrl)
+            } catch (e: MalformedURLException) {
+                throw UpdateException("下载地址格式无效", e)
+            }
+            if (!parsed.protocol.equals("https", ignoreCase = true)) {
                 throw UpdateException("仅允许 HTTPS 连接")
             }
-            val parsed = URL(currentUrl)
+            if (!isAllowedHost(parsed.host, extraAllowedHosts)) {
+                throw UpdateException("拒绝访问未受信任的更新地址")
+            }
             val connection = (
                 if (network != null) network.openConnection(parsed) else parsed.openConnection()
                 ) as HttpURLConnection
@@ -90,7 +126,11 @@ internal object UpdateHttp {
             if (hop >= MAX_REDIRECTS) {
                 throw UpdateException("重定向次数过多")
             }
-            currentUrl = URL(parsed, location).toString()
+            currentUrl = try {
+                URL(parsed, location).toString()
+            } catch (e: MalformedURLException) {
+                throw UpdateException("重定向目标地址无效", e)
+            }
         }
         throw UpdateException("重定向次数过多")
     }

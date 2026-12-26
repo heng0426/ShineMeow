@@ -46,9 +46,11 @@ data class UpdateManifest(
 
     companion object {
 
+        internal const val MAX_APK_BYTES = 512L * 1024L * 1024L
         private val SHA256_PATTERN = Regex("^[0-9a-f]{64}$")
+        private val VERSION_NAME_PATTERN = Regex("^[0-9A-Za-z._-]{1,32}$")
 
-        fun parse(text: String): UpdateManifest {
+        fun parse(text: String, allowCachedApiAsset: Boolean = false): UpdateManifest {
             val json = runCatching { JSONObject(text) }
                 .getOrElse { throw UpdateException("版本清单格式无效") }
 
@@ -60,10 +62,10 @@ data class UpdateManifest(
             val minSdk = json.optInt("minSdk", 0)
 
             if (versionCode <= 0L) throw UpdateException("版本清单缺少有效的 versionCode")
-            if (versionName.isEmpty()) throw UpdateException("版本清单缺少 versionName")
-            if (!apkUrl.startsWith("https://")) throw UpdateException("下载地址必须为 HTTPS")
+            if (!VERSION_NAME_PATTERN.matches(versionName)) throw UpdateException("版本清单 versionName 格式无效")
+            if (!apkUrl.startsWith("https://", ignoreCase = true)) throw UpdateException("下载地址必须为 HTTPS")
             if (!SHA256_PATTERN.matches(sha256)) throw UpdateException("版本清单校验值格式无效")
-            if (sizeBytes <= 0L) throw UpdateException("版本清单缺少安装包大小")
+            if (sizeBytes !in 1L..MAX_APK_BYTES) throw UpdateException("版本清单安装包大小无效")
 
             return UpdateManifest(
                 versionCode = versionCode,
@@ -74,10 +76,14 @@ data class UpdateManifest(
                 minSdk = minSdk,
                 changelog = json.optJSONArray("changelog").toStringList(),
                 mirrors = json.optJSONArray("mirrors").toStringList()
-                    .filter { it.startsWith("https://") },
+                    .filter { it.startsWith("https://", ignoreCase = true) },
                 publishedAt = json.optString("publishedAt").trim().ifBlank { null },
-                apiAssetUrl = json.optString("apiAssetUrl").trim()
-                    .takeIf { it.startsWith("https://") },
+                apiAssetUrl = if (allowCachedApiAsset) {
+                    json.optString("apiAssetUrl").trim()
+                        .takeIf { it.startsWith("https://", ignoreCase = true) }
+                } else {
+                    null
+                },
             )
         }
 
